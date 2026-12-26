@@ -2,13 +2,14 @@
 
 #include "builtin_types/float.h"
 #include "jit/aarch64_allocation_constraints.h"
+#include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
+#include "jit/jit_compiler.h"
 #include "jit/machine_address_internal.h"
-#include "jit/machine_ssa_lowering.h"
 #include "jit/regalloc/allocator.h"
 #include "jit/transition_executor.h"
 #include "jit/transition_program_emitter.h"
@@ -549,13 +550,7 @@ namespace cl::jit
             entry, SnapshotRef(snapshot));
         ControlFlowGraph *graph = builder.finalize();
 
-        auto lowering = lower_to_machine_ssa(session, *graph);
-        ASSERT_TRUE(lowering);
-
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
-        Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(session, *graph, constraints);
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;

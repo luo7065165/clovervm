@@ -3741,6 +3741,121 @@ def replace_equal():
         expected_trusted_handler_thread = nullptr;
     }
 
+    TEST(AArch64Execution, SharedLoweringSinksBoxIntoGuardExit)
+    {
+        test::VmTestContext vm;
+        ThreadState::ActivationScope activation_scope(vm.thread());
+        CodeObject *code_object = vm.compile_file(L"pass\n");
+        code_object->function_signature.n_parameters = 1;
+        BytecodeStateOrder state_order(*code_object);
+
+        auto build_graph = [&](CompilationSession &session) {
+            GraphBuilder builder(session, IRLevel::Core);
+            builder.set_bytecode_state_order(state_order);
+            Block *entry = builder.emplace_block();
+            ParameterInstruction input =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            ConstF64Instruction number =
+                builder.emplace_instruction<ConstF64Instruction>(
+                    entry, std::bit_cast<uint64_t>(1.5));
+            BoxF64Instruction box =
+                builder.emplace_instruction<BoxF64Instruction>(entry,
+                                                               F64Ref(number));
+            std::vector<ProgramValueRef> captured(state_order.size(),
+                                                  ProgramValueRef(input));
+            captured[BytecodeStateOrder::AccumulatorPosition] =
+                ProgramValueRef(box);
+            SnapshotInstruction snapshot =
+                builder.emplace_instruction<SnapshotInstruction>(
+                    entry, captured, BytecodePCOffset{0});
+            InlineTagGuardInstruction guard =
+                builder.emplace_instruction<InlineTagGuardInstruction>(
+                    entry, TaggedValueRef(input), SnapshotRef(snapshot),
+                    TaggedValueClass::smi());
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(guard));
+            return builder.finalize();
+        };
+
+        struct Observer : JitCompilationObserver
+        {
+            std::vector<IRLevel> levels;
+
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                EXPECT_EQ(IRLevel::MachineSSA, graph.ir_level());
+                levels.push_back(graph.ir_level());
+            }
+
+            void on_machine_ir(const ControlFlowGraph &graph,
+                               const EffectiveAssignments &) override
+            {
+                EXPECT_EQ(IRLevel::Machine, graph.ir_level());
+                levels.push_back(graph.ir_level());
+            }
+        };
+        const std::vector<IRLevel> expected = {IRLevel::MachineSSA,
+                                               IRLevel::Machine};
+        CompilationSession session{test::compiler_thread()};
+        Observer observer;
+        auto allocation = lower_to_aarch64_machine_ir(
+            session, *build_graph(session), JitCompilerOptions{&observer});
+        ASSERT_TRUE(allocation);
+        EXPECT_EQ(expected, observer.levels);
+        const RegisterAllocatedCFG &machine = allocation.value();
+        const Block *entry = machine.graph->normal_entry_block();
+        bool saw_guard = false;
+        for(Instruction instruction: entry->instructions())
+        {
+            EXPECT_NE(InstructionKind::BoxF64, instruction.kind());
+            if(instruction.kind() !=
+               InstructionKind::InlineTagGuardWithSideExit)
+                continue;
+            saw_guard = true;
+            auto guard =
+                instruction.as<InlineTagGuardWithSideExitInstruction>();
+            const SideExitRegion &region =
+                session.storage()->side_exit_region(guard.side_exit_region());
+            ASSERT_EQ(2u, region.instruction_ids().size());
+            ASSERT_EQ(InstructionKind::BoxF64, region.instruction_at(0).kind());
+            auto box = region.instruction_at(0).as<BoxF64Instruction>();
+            ASSERT_EQ(2u, region.parameter_ids().size());
+            EXPECT_EQ(region.parameter_ids()[0], box.source().instruction_id());
+            ASSERT_EQ(2u, guard.side_exit_arguments().size());
+            EXPECT_EQ(InstructionKind::ConstF64,
+                      session.storage()
+                          ->instruction(
+                              guard.side_exit_arguments()[0].instruction_id())
+                          .kind());
+            EXPECT_EQ(guard.value().instruction_id(),
+                      guard.side_exit_arguments()[1].instruction_id());
+            PhysicalLocation number = machine.assignments.input(
+                guard, guard.side_exit_arguments_operand_index);
+            ASSERT_TRUE(number.is_register());
+            EXPECT_EQ(RegisterClass::SIMD, number.reg().register_class());
+        }
+        EXPECT_TRUE(saw_guard);
+
+        CompilationSession execution_session{test::compiler_thread()};
+        Observer execution_observer;
+        CodeCache cache;
+        MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
+            reinterpret_cast<const void *>(&inline_tag_guard_side_exit));
+        auto compiled = compile_to_aarch64(
+            execution_session, *build_graph(execution_session), cache, thunk,
+            JitCompilerOptions{&execution_observer});
+        ASSERT_TRUE(compiled);
+        EXPECT_EQ(expected, execution_observer.levels);
+        EXPECT_EQ(machine.managed_frame_spill_extent,
+                  compiled.value().managed_frame_spill_extent);
+        uint64_t input = static_cast<uint64_t>(Value::from_smi(42).as.integer);
+        EXPECT_EQ(input, execute_published_jit(compiled.value().code, {input}));
+        EXPECT_EQ(static_cast<uint64_t>(Value::Ellipsis().as.integer),
+                  execute_published_jit(
+                      compiled.value().code,
+                      {static_cast<uint64_t>(Value::None().as.integer)}));
+    }
+
     TEST(AArch64Execution, ObserverReceivesMachineGraphWithoutTransfers)
     {
         class Observer : public JitCompilationObserver
