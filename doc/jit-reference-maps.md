@@ -244,9 +244,10 @@ the stop kind and the emitter supplies the PC.
 | MachineSSA | Mapped variants carry an ID | Empty map at every allocated index |
 | Machine | Same immutable instruction and ID | Physical locations for each surviving stop |
 
-**ID allocation.** For direct construction the [graph builder](../src/jit/graph_builder.h)
-appends an empty map and returns its index. During a rewrite,
-[`RewriteContext::allocate_reference_map()`](../src/jit/graph_rewriter.h)
+**ID allocation.** Only a [builder](../src/jit/graph_builder.h) created with
+`GraphBuilder::machine_ssa(session)` can call `emplace_reference_map()`.
+It appends an empty map and returns its index. During a rewrite,
+[`RewriteContext::emplace_reference_map()`](../src/jit/graph_rewriter.h)
 stages an empty entry and returns the existing array size plus the number
 of previously staged entries. Check that the index fits the ID type.
 Append staged entries in order when committing the rewrite.
@@ -577,8 +578,10 @@ Move the completed array from the plan through
 graph under construction. Discard the site list after publication.
 The original MachineSSA graph keeps its empty maps.
 
-Install the maps before [`GraphBuilder::finalize()`](../src/jit/graph_builder.cpp)
-verifies and publishes the graph. Reuse the original mapped instructions.
+Construct the [builder](../src/jit/graph_builder.cpp) with
+`GraphBuilder::machine(session, std::move(reference_maps))`. The array
+is in place before adding the original mapped instructions and before
+`finalize()` verifies and publishes the graph.
 The [materializer](../src/jit/cfg_materializer.h) emits the scheduled
 copies before the stop and never recomputes the locations. Finish the
 entire parallel move sequence before observing a stop. Scratch registers

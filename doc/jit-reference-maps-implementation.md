@@ -113,17 +113,20 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 5. Carry maps between graphs
 
-- [ ] Add CFG ownership and read-only access to the [map array](jit-reference-maps.md#representation-and-ownership).
-  Core has no entries. Direct MachineSSA construction appends empty maps.
+- [x] Add CFG ownership and read-only access to the [map array](jit-reference-maps.md#representation-and-ownership).
+  Use named [builder factories](../src/jit/graph_builder.h) for all three
+  levels. Core has no entries. MachineSSA appends empty maps. Machine
+  takes ownership of the complete array at construction.
+- [x] Test graph-local IDs and independent map contents within one session.
+  Reject appending maps through Core and Machine builders.
 - [ ] Stage new IDs in [`RewriteContext`](../src/jit/graph_rewriter.h).
   Check index capacity, append on commit and preserve existing indices
   across rewrites. Never recycle holes.
 - [ ] Pass the source map count to publication. Move the completed array
   through [`RegisterAllocation`](../src/jit/regalloc/allocator.h) into the
   Machine graph before `GraphBuilder::finalize()`. Keep MachineSSA unchanged.
-- [ ] Test builder and rewrite allocation, unused entries and independent
-  graph lifetimes within the session. Exercise transport with unused
-  indices and empty maps. Step 6 supplies the first real owners.
+- [ ] Test rewrite allocation and unused entries. Exercise transport with
+  unused indices and empty maps. Step 6 supplies the first real owners.
 
 ## 6. Support polls in MachineSSA and Machine
 
