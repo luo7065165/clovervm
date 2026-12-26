@@ -3162,15 +3162,15 @@ def replace_equal():
                     for(Instruction instruction: block->instructions())
                     {
                         if(instruction.kind() ==
-                           InstructionKind::TrustedHandlerCall)
+                           InstructionKind::NoSafepointCall)
                         {
-                            ++trusted_handler_call_count;
+                            ++no_safepoint_call_count;
                         }
                     }
                 }
             }
 
-            size_t trusted_handler_call_count = 0;
+            size_t no_safepoint_call_count = 0;
         };
 
         PythonJitExecutionFixture fixture;
@@ -3183,11 +3183,11 @@ def replace_equal():
         Observer comparison_observer;
         ASSERT_TRUE(fixture.jit_compile(
             L"equal", JitCompilerOptions{&comparison_observer}));
-        EXPECT_EQ(0u, comparison_observer.trusted_handler_call_count);
+        EXPECT_EQ(0u, comparison_observer.no_safepoint_call_count);
         Observer arithmetic_observer;
         ASSERT_TRUE(fixture.jit_compile(
             L"add", JitCompilerOptions{&arithmetic_observer}));
-        EXPECT_EQ(0u, arithmetic_observer.trusted_handler_call_count);
+        EXPECT_EQ(0u, arithmetic_observer.no_safepoint_call_count);
 
         StackRoot<TValue<Float>> one(
             fixture.thread(), fixture.thread()->make_object_value<Float>(1.0));
@@ -3219,9 +3219,9 @@ def replace_equal():
                     for(Instruction instruction: block->instructions())
                     {
                         if(instruction.kind() ==
-                           InstructionKind::TrustedHandlerCall)
+                           InstructionKind::NoSafepointCall)
                         {
-                            ++trusted_handler_call_count;
+                            ++no_safepoint_call_count;
                         }
                         else if(instruction.kind() == InstructionKind::NegF64)
                         {
@@ -3231,7 +3231,7 @@ def replace_equal():
                 }
             }
 
-            size_t trusted_handler_call_count = 0;
+            size_t no_safepoint_call_count = 0;
             size_t neg_f64_count = 0;
         };
 
@@ -3245,12 +3245,12 @@ def replace_equal():
         Observer negation_observer;
         ASSERT_TRUE(fixture.jit_compile(
             L"negate", JitCompilerOptions{&negation_observer}));
-        EXPECT_EQ(0u, negation_observer.trusted_handler_call_count);
+        EXPECT_EQ(0u, negation_observer.no_safepoint_call_count);
         EXPECT_EQ(1u, negation_observer.neg_f64_count);
         Observer positive_observer;
         ASSERT_TRUE(fixture.jit_compile(
             L"positive", JitCompilerOptions{&positive_observer}));
-        EXPECT_EQ(0u, positive_observer.trusted_handler_call_count);
+        EXPECT_EQ(0u, positive_observer.no_safepoint_call_count);
         EXPECT_EQ(0u, positive_observer.neg_f64_count);
 
         StackRoot<TValue<Float>> operand(
@@ -3747,8 +3747,8 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<TaggedValueRef, 2> arguments = {TaggedValueRef(lhs),
                                                    TaggedValueRef(rhs)};
-        TrustedHandlerCallInstruction call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction call =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span<const TaggedValueRef>(arguments),
                 erase_trusted_handler_target(test_trusted_binary_handler));
         builder.emplace_instruction<BareReturnInstruction>(
@@ -4038,12 +4038,11 @@ def replace_equal():
                 for(Instruction instruction:
                     graph.normal_entry_block()->instructions())
                 {
-                    if(instruction.kind() !=
-                       InstructionKind::TrustedHandlerCall)
+                    if(instruction.kind() != InstructionKind::NoSafepointCall)
                     {
                         continue;
                     }
-                    auto call = instruction.as<TrustedHandlerCallInstruction>();
+                    auto call = instruction.as<NoSafepointCallInstruction>();
                     ASSERT_EQ(2u, call.arguments().size());
                     EXPECT_EQ(call.arguments()[0].instruction_id(),
                               call.arguments()[1].instruction_id());
@@ -4062,7 +4061,7 @@ def replace_equal():
         Block *entry = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(input), TaggedValueRef(input)};
-        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, args,
             erase_trusted_handler_target(test_trusted_binary_handler));
         builder.emplace_instruction<BareReturnInstruction>(

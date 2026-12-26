@@ -209,7 +209,7 @@ graphs retain their prologue-free return shape. The initial pass does not
 shrink-wrap this preservation.
 
 The [AArch64 link-register preservation pass](../src/jit/aarch64_link_register_preservation.cpp)
-preserves LR across both `TrustedHandlerCall` and `BoxF64`. The backend
+recognizes `NoSafepointCall` and `BoxF64` as native calls. The backend
 supplies [operand locations and clobbers](../src/jit/aarch64_allocation_constraints.cpp)
 for each lowering. The register allocator uses those constraints to decide
 where to split and spill.

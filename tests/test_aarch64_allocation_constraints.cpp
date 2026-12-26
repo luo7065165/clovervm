@@ -312,12 +312,12 @@ namespace cl::jit
             erase_trusted_handler_target(trusted_binary_handler),
             erase_trusted_handler_target(trusted_ternary_handler),
         };
-        std::array<TrustedHandlerCallInstruction, 3> calls = {
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        std::array<NoSafepointCallInstruction, 3> calls = {
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span(arguments).first<1>(), targets[0]),
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span(arguments).first<2>(), targets[1]),
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span(arguments).first<3>(), targets[2]),
         };
         builder.emplace_instruction<BareReturnInstruction>(
@@ -339,10 +339,9 @@ namespace cl::jit
             {
                 const ProgramValueUseConstraint &argument =
                     call->input_overrides()[argument_index];
-                EXPECT_EQ(
-                    TrustedHandlerCallInstruction::arguments_operand_index +
-                        argument_index,
-                    argument.operand_index);
+                EXPECT_EQ(NoSafepointCallInstruction::arguments_operand_index +
+                              argument_index,
+                          argument.operand_index);
                 EXPECT_EQ(AccessTiming::Early, argument.timing);
                 ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                           argument.requirement.kind());

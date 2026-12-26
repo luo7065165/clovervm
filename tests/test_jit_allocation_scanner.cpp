@@ -962,7 +962,7 @@ namespace cl::jit::regalloc
         const auto handler =
             +[](ThreadState *, Value left, Value) { return left; };
         const auto call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, args, erase_trusted_handler_target(handler));
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -1115,7 +1115,7 @@ namespace cl::jit::regalloc
             std::array args{TaggedValueRef(argument)};
             const auto handler = +[](ThreadState *, Value a) { return a; };
             const auto call =
-                builder.emplace_instruction<TrustedHandlerCallInstruction>(
+                builder.emplace_instruction<NoSafepointCallInstruction>(
                     entry, args, erase_trusted_handler_target(handler));
             const auto ret = builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(value));

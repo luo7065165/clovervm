@@ -197,21 +197,35 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 8. Lower native calls
 
-- [ ] Introduce `NativeCall`, `NativeCallWithRefMap` and `NoSafepointCall`.
-  Keep target, explicit tagged arguments and tagged result. Preserve
-  `MachineState` for both families. Only the collecting family gets a map.
-- [ ] Migrate existing trusted calls to `NoSafepointCall` across translation,
+### 8a. Migrate trusted calls
+
+- [x] Rename `TrustedHandlerCall` to `NoSafepointCall` across translation,
   verification, constraints, link-register handling and supported emission.
-  Retain target and arity checks. Keep rejection of raising helpers
-  independent of safepoint eligibility. Leave `BoxF64` specialized.
+  Rename the attribute to `target` and retain `TrustedHandlerTarget`.
+  Preserve existing effects, platform clobbers and eligibility checks,
+  including the one-to-three argument restriction. Keep rejection of
+  raising helpers independent of safepoint eligibility. Leave `BoxF64`
+  specialized.
+
+### 8b. Generalize native argument counts
+
 - [ ] Apply the [native ABI](jit-reference-maps.md#native-calls).
   Use Early `x1`–`x7`, implicit thread state from `x25` into `x0` and
   a Late result in `x0`. Propagate unsupported arity as a compilation
   error through the backend and diagnostic paths.
+
+### 8c. Lower collecting native calls
+
+- [ ] Lower Core `NativeCall` to `NativeCallWithRefMap` with a fresh ID.
+  Keep the target, explicit tagged arguments and tagged result. Preserve
+  `MachineState` for both families. Only the collecting family gets a map.
 - [ ] Implement the common mapped-call rule. Reserve all allocatable
   registers Late, omitting the fixed result from explicit clobbers.
   Require stack-only call maps.
   Preserve platform clobbers for non-collecting calls.
+
+### 8d. Test native call boundaries
+
 - [ ] Test zero, seven and eight arguments, unused results, a raise-only
   helper, repeated inputs and a tagged value surviving a collecting call.
   Verify existing trusted calls still execute and mapped calls cannot emit.

@@ -145,7 +145,7 @@ namespace cl::jit
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(value), TaggedValueRef(value)};
-        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, args,
             erase_trusted_handler_target(test_trusted_binary_handler));
         builder.emplace_instruction<BareReturnInstruction>(
@@ -161,8 +161,8 @@ namespace cl::jit
                   "bb0(%0@x0):\n"
                   "  x1 = mov x0\n"
                   "  x2 = mov x0\n"
-                  "  %1@x0 = trusted_handler_call [%0@x1, %0@x2] "
-                  "{handler = <trusted_handler>}\n"
+                  "  %1@x0 = no_safepoint_call [%0@x1, %0@x2] "
+                  "{target = <trusted_handler>}\n"
                   "  bare_return %1@x0\n"
                   "}\n",
                   format_ir(*output.graph, assignments));
@@ -325,16 +325,16 @@ namespace cl::jit
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::array<TaggedValueRef, 1> arguments = {value};
-        TrustedHandlerCallInstruction call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction call =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, arguments,
                 erase_trusted_handler_target(test_trusted_unary_handler));
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_EQ("%1 = trusted_handler_call [%0] "
-                  "{handler = <trusted_handler>}",
+        EXPECT_EQ("%1 = no_safepoint_call [%0] "
+                  "{target = <trusted_handler>}",
                   format_instruction(*graph, call));
     }
 

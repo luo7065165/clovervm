@@ -48,8 +48,8 @@ namespace cl::jit
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<TaggedValueRef, 1> arguments = {TaggedValueRef(value)};
-        TrustedHandlerCallInstruction call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction call =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span<const TaggedValueRef>(arguments),
                 erase_trusted_handler_target(test_handler));
         builder.emplace_instruction<BareReturnInstruction>(
@@ -63,7 +63,7 @@ namespace cl::jit
         ASSERT_EQ(4u, entry->instructions().size());
         EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
                   entry->instruction_at(0).kind());
-        EXPECT_EQ(InstructionKind::TrustedHandlerCall,
+        EXPECT_EQ(InstructionKind::NoSafepointCall,
                   entry->instruction_at(1).kind());
         EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
                   entry->instruction_at(2).kind());

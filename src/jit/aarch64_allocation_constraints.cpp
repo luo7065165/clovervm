@@ -170,16 +170,15 @@ namespace cl::jit
             return result;
         }
 
-        InstructionAllocationConstraints trusted_handler_call_constraints(
-            TrustedHandlerCallInstruction instruction,
+        InstructionAllocationConstraints no_safepoint_call_constraints(
+            NoSafepointCallInstruction instruction,
             std::vector<ProgramValueUseConstraint> input_overrides)
         {
             for(uint32_t index = 0; index < instruction.arguments().size();
                 ++index)
             {
                 input_overrides.emplace_back(
-                    TrustedHandlerCallInstruction::arguments_operand_index +
-                        index,
+                    NoSafepointCallInstruction::arguments_operand_index + index,
                     AccessTiming::Early,
                     LocationRequirement::fixed(PhysicalLocation::reg(
                         gpr(static_cast<uint8_t>(index + 1)))));
@@ -392,10 +391,10 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(TrustedHandlerCall,
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(NoSafepointCall,
                                                         call_instruction)
                     {
-                        overrides.push_back(trusted_handler_call_constraints(
+                        overrides.push_back(no_safepoint_call_constraints(
                             call_instruction, std::move(input_overrides)));
                         break;
                     }

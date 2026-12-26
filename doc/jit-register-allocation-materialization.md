@@ -73,7 +73,7 @@ reusing the input definition's register.
 bb0(%0@x0):
   x1 = mov x0
   x2 = mov x0
-  %1@x0 = trusted_handler_call [%0@x1, %0@x2] {handler = <trusted_handler>}
+  %1@x0 = no_safepoint_call [%0@x1, %0@x2] {target = <trusted_handler>}
   bare_return %1@x0
 ```
 

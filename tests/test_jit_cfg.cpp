@@ -50,8 +50,8 @@ namespace cl::jit
             TaggedValueRef value =
                 emplace_constant(builder, entry, Value::True());
             std::vector<TaggedValueRef> arguments(arity, value);
-            TrustedHandlerCallInstruction call =
-                builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            NoSafepointCallInstruction call =
+                builder.emplace_instruction<NoSafepointCallInstruction>(
                     entry, arguments, test_trusted_handler_target());
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(call));
@@ -500,7 +500,7 @@ namespace cl::jit
         EXPECT_EQ(2u, entry->instructions().size());
     }
 
-    TEST(JitCfgVerifier, RejectsUnsupportedTrustedHandlerCallArities)
+    TEST(JitCfgVerifier, RejectsUnsupportedNoSafepointCallArities)
     {
         expect_invalid_trusted_handler_arity(0);
         expect_invalid_trusted_handler_arity(4);

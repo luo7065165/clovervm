@@ -857,8 +857,8 @@ namespace cl::jit
             builder.make_instruction<ValidityCellGuardInstruction>(
                 value, snapshot, validity);
         std::array<TaggedValueRef, 1> handler_arguments = {value};
-        TrustedHandlerCallInstruction handler_call =
-            builder.make_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction handler_call =
+            builder.make_instruction<NoSafepointCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
                 test_trusted_handler_target());
 
@@ -873,7 +873,7 @@ namespace cl::jit
             builder.make_instruction<SnapshotInstruction>(
                 std::span<const ProgramValueRef>(captured),
                 BytecodePCOffset{17});
-            builder.make_instruction<TrustedHandlerCallInstruction>(
+            builder.make_instruction<NoSafepointCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
                 test_trusted_handler_target());
         }
@@ -881,14 +881,16 @@ namespace cl::jit
         EXPECT_EQ(Value::True(), constant.constant());
         EXPECT_EQ(shape, shape_guard.expected_shape());
         EXPECT_EQ(validity, validity_guard.validity());
-        EXPECT_EQ(test_trusted_handler_target(), handler_call.handler());
+        EXPECT_EQ(test_trusted_handler_target(), handler_call.target());
+        EXPECT_FALSE(Instruction(handler_call).may_enter_safepoint());
+        EXPECT_FALSE(Instruction(handler_call).has_reference_map());
         ASSERT_EQ(1u, handler_call.arguments().size());
         EXPECT_EQ(value.instruction_id(),
                   handler_call.arguments()[0].instruction_id());
         EXPECT_EQ(EffectProfile::MachineState,
-                  TrustedHandlerCallInstruction::MustEffects);
+                  NoSafepointCallInstruction::MustEffects);
         EXPECT_EQ(EffectProfile::MachineState | EffectProfile::CallPython,
-                  TrustedHandlerCallInstruction::MayEffects);
+                  NoSafepointCallInstruction::MayEffects);
 
         for(Instruction instruction:
             {Instruction(shape_guard), Instruction(validity_guard)})

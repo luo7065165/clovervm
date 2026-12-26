@@ -431,18 +431,18 @@ CL_JIT_INSTRUCTION(RestoreLinkRegisterFromFrame,
 #undef CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES
 #undef CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS
 
-#define CL_JIT_TrustedHandlerCall_OPERANDS(fixed, variadic, snapshot_values)  \
+#define CL_JIT_NoSafepointCall_OPERANDS(fixed, variadic, snapshot_values)    \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_TrustedHandlerCall_ATTRIBUTES(attribute)                       \
-    attribute(handler, TrustedHandlerTarget)
-CL_JIT_INSTRUCTION(TrustedHandlerCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+#define CL_JIT_NoSafepointCall_ATTRIBUTES(attribute)                         \
+    attribute(target, TrustedHandlerTarget)
+CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState,
                                                 CallPython),
-                   CL_JIT_TrustedHandlerCall_OPERANDS,
-                   CL_JIT_TrustedHandlerCall_ATTRIBUTES)
-#undef CL_JIT_TrustedHandlerCall_ATTRIBUTES
-#undef CL_JIT_TrustedHandlerCall_OPERANDS
+                   CL_JIT_NoSafepointCall_OPERANDS,
+                   CL_JIT_NoSafepointCall_ATTRIBUTES)
+#undef CL_JIT_NoSafepointCall_ATTRIBUTES
+#undef CL_JIT_NoSafepointCall_OPERANDS
 
 #define CL_JIT_PythonCall_OPERANDS(fixed, variadic, snapshot_values)          \
     fixed(callable, ProgramValue, TaggedValue)                                 \
