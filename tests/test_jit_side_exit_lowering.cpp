@@ -15,7 +15,7 @@ namespace cl::jit
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -34,7 +34,7 @@ namespace cl::jit
          ClonesSunkInstructionsInProgramOrderAndBindsTheirInputs)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction first =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -92,7 +92,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ParameterInstruction parameter =
                     builder.emplace_parameter<ParameterInstruction>(entry);
@@ -117,7 +117,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, DoesNotSelectBoxF64WithAnExecutableUse)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -141,7 +141,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, DoesNotSelectUnusedBoxF64)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction floating =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -165,7 +165,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, DoesNotSelectBoxF64UsedByABlockEdge)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterF64Instruction floating =
@@ -201,7 +201,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ParameterInstruction parameter =
                     builder.emplace_parameter<ParameterInstruction>(entry);
@@ -224,7 +224,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, ReplacesInlineTagGuardAndRewritesItsResultUses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -279,7 +279,7 @@ namespace cl::jit
             ValidityCellDependencyMutability::Mutable);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -342,7 +342,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, ReplacesAddSMIAndRewritesItsResultUses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -391,7 +391,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, PreservesBinaryArithmeticSubkinds)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -439,7 +439,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, RegionResumeCapturesReplacementAddSMIResult)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);

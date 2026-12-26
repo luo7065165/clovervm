@@ -54,7 +54,7 @@ namespace cl::jit
                                                  .raw_value())),
                                nullptr, name),
                   session(*context.thread()),
-                  graph_builder(session, IRLevel::Core)
+                  graph_builder(GraphBuilder::core(session))
             {
             }
 
@@ -1895,7 +1895,7 @@ namespace cl::jit
                                    context.vm().global_builtins_module(), scope,
                                    name);
             CompilationSession session(*context.thread());
-            GraphBuilder graph_builder(session, IRLevel::Core);
+            auto graph_builder = GraphBuilder::core(session);
             code.configure_positional_function(method_call ? 4 : 3);
             uint32_t call_pc;
             {

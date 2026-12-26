@@ -15,7 +15,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, EliminatesUnusedEffectFreeInstructions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction unused =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -42,7 +42,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, RetainsValuesPassedAcrossBlockEdges)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ConstInstruction argument =
@@ -69,7 +69,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, RemovesDeadBlockParametersAndTheirArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ConstInstruction dead_argument =
@@ -110,7 +110,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, EliminatesUnusedDeoptimizingInstructions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -139,7 +139,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, EliminatesUnusedAllocations)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction result =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -163,7 +163,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, RetainsUnusedControlFlowInstructions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -189,7 +189,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, RetainsUnusedPythonCalls)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -216,7 +216,7 @@ namespace cl::jit
     TEST(JitDeadCodeElimination, RetainsSideExitArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction input =
             builder.emplace_parameter<ParameterInstruction>(entry);
