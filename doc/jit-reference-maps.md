@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization transfers the maps to the Machine graph. |
-| Validated against | `fbe8214d` (2026-12-27) |
+| Validated against | `211f7fe2` (2026-12-27) |
 | Supersedes | N/A |
 
 Reference maps are complete through Machine IR. The emitter rejects
@@ -26,7 +26,9 @@ The frame walker visits the [caller code cell](#protecting-the-frame-header)
 separately. [Side exits](jit-side-exit-lowering.md) reconstruct Python
 state. A reference map needs no variable names, interpreter destinations
 or boxing recipes. A value needed only by a later side exit still counts
-as live. The [transition executor](jit-transition-program.md) runs
+as live. The [bytecode translator](../src/jit/core_bytecode_translator.cpp)
+replaces dead temporaries in snapshots with `Uninitialized`, so recovery
+does not keep their former values live. The [transition executor](jit-transition-program.md) runs
 without safepoints.
 
 ## Which cells need repair?

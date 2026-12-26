@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` sinking are implemented; broader transition computation support remains |
+| Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` and `Uninitialized` sinking are implemented; broader transition computation support remains |
 | Scope | Moving non-returning recovery state out of executable block order while preserving a normal operand surface for allocation and emission |
 | Owning layers | Core-to-MachineSSA lowering selects instructions for sinking. Side-exit lowering owns region construction and executable owner bindings; ordinary instruction rewriting, use lists, and register allocation own the owner argument operands; transition emission owns deferred computation and interpreter-state publication |
-| Validated against | `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_allocation_integration.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
+| Validated against | `211f7fe2` (2026-12-27), `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_allocation_integration.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
 | Supersedes | The direct-Snapshot backend model previously described by [JIT Compiler and IR](jit-compiler-and-ir.md) |
 
 This design introduces a side-exit lowering boundary between Core optimization
@@ -130,9 +130,11 @@ The sinking analysis marks an instruction as sunk only when:
 ordinary candidate must declare support for `IRLevel::Transition`, have no
 Snapshot operand, and have no effects other than allocation. It is selected
 only when it has no block-edge use and every instruction use is already sunk.
-The initial ordinary set therefore contains only `BoxF64`; adding another
-transition-capable instruction does not bypass the independent effect,
-operand, or use checks.
+The ordinary candidates are `BoxF64` and `Uninitialized`. The
+[bytecode translator](../src/jit/core_bytecode_translator.cpp) uses a
+separate `Uninitialized` definition for dead temporaries in snapshots.
+This lets lowering sink that definition even when the block passes its
+ordinary uninitialized value to a successor.
 
 Transition execution is a no-safepoint region. Allocation may request a later
 safepoint, but the transition program cannot enter one while raw reconstructed
@@ -392,9 +394,8 @@ The structural implementation slices are complete:
   `ResumeInterpreter`;
 - the AArch64 binding builder deduplicates side exits in first-use order.
 
-The initial sinking implementation handles snapshot-only `BoxF64`. Broader
-sinking extends the transition-capable instruction set while retaining the
-same effect, operand, and use checks. MachineSSA constraints and target emission
+Additional transition instructions remain subject to the same effect,
+operand and use checks. MachineSSA constraints and target emission
 for individual nonterminal side-exit owners are added as those owners become
 executable.
 
