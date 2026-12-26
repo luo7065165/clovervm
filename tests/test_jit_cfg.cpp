@@ -112,7 +112,7 @@ namespace cl::jit
     TEST(JitCfg, ConditionalBranchExposesSemanticAndGenericEdges)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         builder.emplace_n_blocks(2);
         ASSERT_EQ(2u, builder.block_count());
         Block *entry = builder.block_at(0);
@@ -148,7 +148,7 @@ namespace cl::jit
     TEST(JitCfg, EntryQueriesPartitionNormalAndExceptionEntries)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *normal = builder.emplace_block();
         Block *first_exception = builder.emplace_block();
         Block *ordinary = builder.emplace_block();
@@ -183,7 +183,7 @@ namespace cl::jit
     TEST(JitCfg, RejectsInstructionsOutsideDeclaredIRLevel)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         SnapshotRef snapshot(builder.emplace_instruction<SnapshotInstruction>(
             entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{0}));
@@ -196,7 +196,7 @@ namespace cl::jit
     TEST(JitCfg, MachineAllowsIdentityRegisterMove)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         PhysicalRegister reg(RegisterClass::GPR, 1);
@@ -209,7 +209,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, MachineRejectsCrossClassRegisterMove)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_instruction<RegisterMoveInstruction>(
@@ -223,7 +223,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, MachineRejectsInvalidStackKind)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_instruction<RegisterLoadStackInstruction>(
@@ -237,7 +237,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, MachineCopiesAreIllegalInMachineSSAAndSideExitRegions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder factory(session, IRLevel::Machine);
+        auto factory = GraphBuilder::machine(session, {});
         PhysicalRegister reg(RegisterClass::GPR, 0);
         StackLocation stack(StackLocationKind::FrameHeader, -1);
         std::array<Instruction, 3> copies{
@@ -248,7 +248,7 @@ namespace cl::jit
                                                                     reg)};
         for(Instruction copy: copies)
         {
-            GraphBuilder ssa(session, IRLevel::MachineSSA);
+            auto ssa = GraphBuilder::machine_ssa(session);
             Block *source = ssa.emplace_block();
             auto value = ssa.emplace_parameter<ParameterInstruction>(source);
             ssa.append_instruction(source, copy);
@@ -256,7 +256,7 @@ namespace cl::jit
                 source, TaggedValueRef(value));
             expect_invalid_with(ssa, "is not legal in MachineSSA IR");
 
-            GraphBuilder machine(session, IRLevel::Machine);
+            auto machine = GraphBuilder::machine(session, {});
             Block *entry = machine.emplace_block();
             auto exit = machine.make_instruction<ExitToInterpreterInstruction>(
                 std::span<const ProgramValueRef>{}, BytecodePCOffset{0});
@@ -272,7 +272,7 @@ namespace cl::jit
     TEST(JitCfg, MachineEdgesReachRetainedParametersDirectlyAndViaHelper)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         Block *helper = builder.emplace_block();
@@ -297,7 +297,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, MachineRejectsEdgeArgumentOutsideSourceBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         auto parameter =
@@ -314,7 +314,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, MachineSSAStillRequiresArgumentsForParameters)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         builder.emplace_instruction<UnconditionalBranchInstruction>(
@@ -330,7 +330,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, MachineRejectsIncompatibleOperandRepresentation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         auto parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -348,7 +348,7 @@ namespace cl::jit
     TEST(JitCfg, MachineReusesMachineSSASideExitWithBoxF64)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder machine_ssa(session, IRLevel::MachineSSA);
+        auto machine_ssa = GraphBuilder::machine_ssa(session);
         Block *entry = machine_ssa.emplace_block();
         auto source =
             machine_ssa.emplace_parameter<ParameterF64Instruction>(entry);
@@ -369,7 +369,7 @@ namespace cl::jit
                                                         region->id());
         machine_ssa.finalize();
 
-        GraphBuilder machine(session, IRLevel::Machine);
+        auto machine = GraphBuilder::machine(session, {});
         Block *rebuilt = machine.emplace_block();
         machine.append_parameter(rebuilt, source);
         machine.append_instruction(rebuilt, owner);
@@ -381,7 +381,7 @@ namespace cl::jit
     TEST(JitCfg, ExplicitUnconditionalBranchAndReturnFormValidGraph)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         EXPECT_EQ(0u, entry->loop_depth());
@@ -411,7 +411,7 @@ namespace cl::jit
     TEST(JitCfg, ResumeInInterpreterTerminatesItsBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         SnapshotRef snapshot(builder.emplace_instruction<SnapshotInstruction>(
             entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{7}));
@@ -433,7 +433,7 @@ namespace cl::jit
     TEST(JitCfg, OwnsSideExitRegionAndBindingArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         ParameterInstruction region_parameter =
@@ -479,7 +479,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitBindingWithWrongArity)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction region_parameter =
             builder.make_instruction<ParameterInstruction>();
@@ -501,7 +501,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitBindingWithWrongRepresentation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         ParameterF64Instruction region_parameter =
@@ -525,7 +525,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitRegionWithoutFinalExitToInterpreter)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         ParameterInstruction region_parameter =
@@ -546,7 +546,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsSideExitRegionReferenceOutsideRegion)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef source = emplace_constant(builder, entry, Value::True());
         std::array<ProgramValueRef, 1> snapshot_values = {source};
@@ -566,7 +566,7 @@ namespace cl::jit
     TEST(JitCfg, ParallelEdgesCarryIndependentOrderedArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *join = builder.emplace_block();
         TaggedValueRef true_value =
@@ -600,7 +600,7 @@ namespace cl::jit
     TEST(JitCfg, EntryParametersArePlacedSeparatelyFromInstructions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction tagged_parameter =
             builder.make_instruction<ParameterInstruction>();
@@ -628,7 +628,7 @@ namespace cl::jit
     TEST(JitCfg, ParametersMayBelongToAnyBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         TaggedValueRef argument =
@@ -653,7 +653,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsWrongBlockArgumentArity)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         BlockEdge *edge = builder.make_block_edge(entry, exit);
@@ -669,7 +669,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsIncompatibleBlockArgumentRepresentation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterF64Instruction argument =
@@ -689,7 +689,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsUnavailableBlockArgument)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction unavailable =
@@ -709,7 +709,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsEmptyBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         builder.emplace_block();
 
         expect_invalid_with(builder, "has no instructions");
@@ -718,7 +718,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsNonTerminatorAsFinalInstruction)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         builder.append_instruction(
             entry, builder.make_instruction<ConstInstruction>(Value::None()));
@@ -729,7 +729,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsTerminatorBeforeFinalInstruction)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef none = emplace_constant(builder, entry, Value::None());
         builder.append_instruction(
@@ -744,7 +744,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsConditionalBranchThatReusesOneEdge)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         BlockEdge *edge = builder.make_block_edge(entry, exit);
@@ -762,7 +762,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsEdgeReferencedByTheWrongSource)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *declared_source = builder.emplace_block();
         Block *actual_source = builder.emplace_block();
         Block *target = builder.emplace_block();
@@ -784,7 +784,7 @@ namespace cl::jit
     TEST(JitCfgVerifier, RejectsReferenceToAnUnplacedInstruction)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction unplaced =
             builder.make_instruction<ParameterInstruction>();
@@ -801,7 +801,9 @@ namespace cl::jit
         for(auto level: {IRLevel::Core, IRLevel::Machine})
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, level);
+            auto builder = level == IRLevel::Core
+                               ? GraphBuilder::core(session)
+                               : GraphBuilder::machine(session, {});
             Block *entry = builder.emplace_block();
             Block *exit = builder.emplace_block();
             ParameterInstruction parameter =
@@ -823,7 +825,7 @@ namespace cl::jit
     TEST(JitCfg, OneStorageCanOwnMultipleGraphs)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder first_builder(session, IRLevel::Core);
+        auto first_builder = GraphBuilder::core(session);
         Block *first_entry = first_builder.emplace_block();
         first_builder.append_instruction(
             first_entry,
@@ -831,7 +833,7 @@ namespace cl::jit
                 emplace_constant(first_builder, first_entry, Value::None())));
         ControlFlowGraph *first_graph = first_builder.finalize();
 
-        GraphBuilder second_builder(session, IRLevel::Core);
+        auto second_builder = GraphBuilder::core(session);
         Block *second_entry = second_builder.emplace_block();
         second_builder.append_instruction(
             second_entry,

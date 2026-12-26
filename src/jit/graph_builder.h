@@ -41,12 +41,6 @@ namespace cl::jit
         static GraphBuilder machine(CompilationSession &session,
                                     std::vector<ReferenceMap> reference_maps);
 
-        // Keep existing callers building during the factory migration.
-        GraphBuilder(CompilationSession &session, IRLevel ir_level)
-            : GraphBuilder(session, ir_level, {})
-        {
-        }
-
         GraphBuilder(const GraphBuilder &) = delete;
         GraphBuilder &operator=(const GraphBuilder &) = delete;
         GraphBuilder(GraphBuilder &&) = delete;

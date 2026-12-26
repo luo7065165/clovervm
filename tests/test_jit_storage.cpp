@@ -49,7 +49,7 @@ namespace cl::jit
     TEST(JitCompilationStorage, GraphAndBlockIdentitiesSurviveStorageGrowth)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -59,7 +59,7 @@ namespace cl::jit
 
         for(size_t i = 0; i < 1024; ++i)
         {
-            GraphBuilder other(session, IRLevel::Core);
+            auto other = GraphBuilder::core(session);
             other.emplace_block();
         }
 
@@ -72,7 +72,7 @@ namespace cl::jit
     TEST(JitCompilationStorage, UsesOneDenseIdentitySequencePerObjectKind)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *first_block = builder.emplace_block();
         Block *second_block = builder.emplace_block();
         ParameterInstruction first_instruction =
@@ -106,7 +106,7 @@ namespace cl::jit
     TEST(JitCompilationStorage, GraphBorrowsItsOwningStorage)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstInstruction none =
             builder.emplace_instruction<ConstInstruction>(entry, Value::None());
@@ -134,7 +134,7 @@ namespace cl::jit
 
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             Block *entry = builder.emplace_block();
             TValue<String> retained_created =
                 session.retain_and_pin_value(created_value);
@@ -163,7 +163,7 @@ namespace cl::jit
         static_assert(std::is_trivially_destructible_v<Instruction>);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         std::vector<Instruction> instructions;
 
         ParameterInstruction lhs =
@@ -266,7 +266,7 @@ namespace cl::jit
     TEST(JitInstructionSchema, MachineCopiesHaveOnlyInlineLocationAttributes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         PhysicalRegister dst(RegisterClass::SIMD, 2);
         PhysicalRegister src(RegisterClass::SIMD, 1);
         StackLocation spill(StackLocationKind::SpillSlot, -17);
@@ -524,7 +524,7 @@ namespace cl::jit
         static_assert(sizeof(IsComparisonInstruction) == sizeof(Instruction));
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         ParameterInstruction lhs =
             builder.make_instruction<ParameterInstruction>();
         ParameterInstruction rhs =
@@ -545,7 +545,7 @@ namespace cl::jit
     TEST(JitInstructionSchema, SwitchMacrosBindConcreteAndFamilyInstructions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         ParameterInstruction parameter =
             builder.make_instruction<ParameterInstruction>();
         IsNotInstruction comparison =
@@ -760,7 +760,7 @@ namespace cl::jit
     TEST(JitInstructionConstruction, EncodesFixedAttributes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         ConstInstruction instruction =
             builder.make_instruction<ConstInstruction>(Value::False());
 
@@ -796,7 +796,7 @@ namespace cl::jit
                 ValidityCellDependencyMutability::Mutable);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef value(builder.make_instruction<ParameterInstruction>());
         ConstInstruction constant =
             builder.make_instruction<ConstInstruction>(Value::True());
@@ -868,7 +868,7 @@ namespace cl::jit
     TEST(JitInstructionTraversal, WalksProgramValueAndSnapshotReferences)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef lhs(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef rhs(
             builder.make_instruction<ConstInstruction>(Value::from_smi(3)));
@@ -911,7 +911,7 @@ namespace cl::jit
          ResolvesDuplicateReferencesBySchemaOperandIndex)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef original(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef replacement(
@@ -951,7 +951,7 @@ namespace cl::jit
     TEST(JitInstructionTraversal, WalksVariadicPythonCallArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef callable(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
@@ -1031,7 +1031,7 @@ namespace cl::jit
     TEST(JitInstructionTraversal, SnapshotStoresProgramValueReferences)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef tagged(builder.make_instruction<ParameterInstruction>());
         F64Ref f64(builder.make_instruction<ParameterF64Instruction>());
         TaggedValueRef truth(

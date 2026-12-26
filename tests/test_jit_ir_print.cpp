@@ -34,7 +34,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsDenseValuesAndPositionalOperands)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef parameter(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -61,7 +61,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsMachineCopiesWithExplicitLocations)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         PhysicalRegister src(RegisterClass::GPR, 1);
@@ -89,7 +89,7 @@ namespace cl::jit
     TEST(JitIRPrint, AnnotatesRepeatedCallArgumentByOccurrence)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(value), TaggedValueRef(value)};
@@ -119,7 +119,7 @@ namespace cl::jit
     TEST(JitIRPrint, AnnotatesRebuiltConditionButKeepsEdgeArgumentsSymbolic)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -177,7 +177,7 @@ namespace cl::jit
     TEST(JitIRPrint, AnnotatesSpilledExitInputAfterFixedGuardOperand)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto checked = builder.emplace_parameter<ParameterInstruction>(entry);
         auto saved = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -240,7 +240,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsTaggedValueClassBySemanticName)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -268,7 +268,7 @@ namespace cl::jit
     TEST(JitIRPrint, HidesTrustedHandlerAddresses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -289,7 +289,7 @@ namespace cl::jit
     TEST(JitIRPrint, SegmentsSnapshotsAndNamesEdgeAttributes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *join = builder.emplace_block();
         builder.set_loop_depth(join, 2);
@@ -333,7 +333,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsVariadicCallsAndNonDefaultBlockParameterTypes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
 
         TaggedValueRef callable(
@@ -381,7 +381,7 @@ namespace cl::jit
         code_object->n_temporaries = 1;
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         TaggedValueRef none(builder.emplace_instruction<ConstInstruction>(
@@ -400,7 +400,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsF64ConstantsAsExactBits)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstF64Instruction constant =
             builder.emplace_instruction<ConstF64Instruction>(
