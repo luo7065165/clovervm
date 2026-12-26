@@ -355,6 +355,10 @@ TEST(BytecodeDecoder, exposes_entry_and_exception_handler_blocks)
     const BytecodeBlock &handler = find_block(decoder, 10);
     ASSERT_EQ(1, decoder.exception_handler_block_ids().size());
     EXPECT_EQ(handler.id(), decoder.exception_handler_block_ids()[0]);
+    // The jump after the unconditional raise was discarded before the handler.
+    BytecodeInstructionIterator raise = protected_block.instructions().end();
+    --raise;
+    EXPECT_EQ(handler.id(), raise.exception_handler_block_id());
     ASSERT_EQ(1, handler.successors().size());
     EXPECT_EQ(find_block(decoder, 19).id(), handler.successors()[0]);
 
@@ -376,6 +380,12 @@ TEST(BytecodeDecoder, discards_unreachable_implicit_return)
     EXPECT_EQ(0, decoder.blocks().front().start_pc_offset());
     EXPECT_TRUE(decoder.blocks().front().predecessors().empty());
     EXPECT_TRUE(decoder.blocks().front().successors().empty());
+    EXPECT_EQ(BytecodeDecoder::InvalidBlockId,
+              decoder.blocks()
+                  .front()
+                  .instructions()
+                  .begin()
+                  .exception_handler_block_id());
 }
 
 TEST(BytecodeDecoder, exception_spans_do_not_split_blocks)
@@ -404,6 +414,57 @@ TEST(BytecodeDecoder, exception_spans_do_not_split_blocks)
     ASSERT_EQ(1, decoder.exception_handler_block_ids().size());
     EXPECT_EQ(decoder.blocks()[1].id(),
               decoder.exception_handler_block_ids()[0]);
+
+    BytecodeInstructionIterator instruction =
+        decoder.blocks()[0].instructions().begin();
+    EXPECT_EQ(BytecodeDecoder::InvalidBlockId,
+              instruction.exception_handler_block_id());
+    ++instruction;
+    EXPECT_EQ(decoder.blocks()[1].id(),
+              instruction.exception_handler_block_id());
+    ++instruction;
+    EXPECT_EQ(BytecodeDecoder::InvalidBlockId,
+              instruction.exception_handler_block_id());
+}
+
+TEST(BytecodeDecoder, instruction_handlers_follow_exception_table_priority)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"1\n2 << 3\n4\n5\n6\n");
+    std::vector<uint32_t> offsets;
+    for(uint32_t pc = 0; pc < code->size();)
+    {
+        offsets.push_back(pc);
+        pc = decode_instruction(*code, pc).next_pc_offset();
+    }
+    ASSERT_GE(offsets.size(), 6u);
+    code->exception_table.push_back({offsets[2], offsets[4], offsets[4]});
+    code->exception_table.push_back({offsets[1], offsets[5], offsets[5]});
+    code->exception_table.push_back(
+        {offsets[5], static_cast<uint32_t>(code->size()), offsets[4]});
+
+    BytecodeDecoder decoder(*code);
+    uint32_t index = 0;
+    for(const BytecodeBlock &block: decoder.blocks())
+    {
+        BytecodeInstructionRange instructions = block.instructions();
+        for(BytecodeInstructionIterator it = instructions.begin();
+            it != instructions.end(); ++it)
+        {
+            ASSERT_EQ(index, it.instruction_index());
+            ASSERT_EQ(offsets.at(index), (*it).pc_offset());
+            const ExceptionTableEntry *handler =
+                code->find_exception_handler(offsets[index]);
+            BytecodeBlockId expected =
+                handler == nullptr
+                    ? BytecodeDecoder::InvalidBlockId
+                    : find_block(decoder, handler->handler_pc).id();
+            EXPECT_EQ(expected, it.exception_handler_block_id())
+                << "instruction " << index;
+            ++index;
+        }
+    }
+    EXPECT_EQ(offsets.size(), index);
 }
 
 TEST(BytecodeDecoder, records_conditional_edges_and_loop_backedges)

@@ -4,9 +4,11 @@
 #include "bytecode/bytecode_instruction.h"
 #include "bytecode/code_object.h"
 
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <vector>
 
 namespace cl
@@ -28,6 +30,9 @@ namespace cl
         using pointer = void;
 
         BytecodeInstructionIterator() = default;
+        uint32_t instruction_index() const { return index_; }
+        BytecodeBlockId exception_handler_block_id() const;
+
         BytecodeInstruction operator*() const;
         BytecodeInstructionIterator &operator++();
         BytecodeInstructionIterator &operator--();
@@ -141,6 +146,9 @@ namespace cl
     class BytecodeDecoder
     {
     public:
+        static constexpr BytecodeBlockId InvalidBlockId =
+            std::numeric_limits<BytecodeBlockId>::max();
+
         explicit BytecodeDecoder(const CodeObject &code_object);
 
         BytecodeDecoder(const BytecodeDecoder &) = delete;
@@ -161,6 +169,7 @@ namespace cl
         friend class BytecodeBlock;
 
         void build_blocks();
+        uint32_t instruction_index_at(uint32_t pc_offset) const;
         void discard_unreachable_blocks();
         BytecodeInstruction decode_instruction_at(uint32_t pc_offset) const;
 
@@ -170,7 +179,18 @@ namespace cl
         std::vector<uint32_t> instruction_offsets_;
         std::vector<BytecodeBlock> blocks_;
         std::vector<BytecodeBlockId> exception_handler_block_ids_;
+        // Empty for code without exception handlers.
+        std::vector<BytecodeBlockId> exception_handler_by_instruction_;
     };
+
+    inline BytecodeBlockId
+    BytecodeInstructionIterator::exception_handler_block_id() const
+    {
+        assert(index_ < end_);
+        return decoder_->exception_handler_by_instruction_.empty()
+                   ? BytecodeDecoder::InvalidBlockId
+                   : decoder_->exception_handler_by_instruction_[index_];
+    }
 
     inline uint32_t BytecodeBlock::start_pc_offset() const
     {
