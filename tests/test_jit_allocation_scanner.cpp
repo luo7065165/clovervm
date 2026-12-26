@@ -1222,7 +1222,7 @@ namespace cl::jit::regalloc
         const auto handler =
             +[](ThreadState *, Value argument) { return argument; };
         const auto call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, args, erase_trusted_handler_target(handler));
         const auto sum = builder.emplace_instruction<AddF64Instruction>(
             entry, F64Ref(b), F64Ref(b));

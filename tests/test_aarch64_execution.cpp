@@ -841,7 +841,7 @@ def delete_equality():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, output.assignments,
-                                              cache, no_side_exit_thunk());
+                                              cache, no_runtime_targets());
         ASSERT_FALSE(emission);
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
     }
@@ -3778,7 +3778,7 @@ def replace_equal():
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(machine, output.assignments,
-                                              cache, no_side_exit_thunk());
+                                              cache, no_runtime_targets());
         ASSERT_FALSE(emission);
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
     }
@@ -3848,7 +3848,7 @@ def replace_equal():
 
                 CodeCache cache;
                 auto emission = emit_aarch64_from_cfg(
-                    machine, output.assignments, cache, no_side_exit_thunk());
+                    machine, output.assignments, cache, no_runtime_targets());
                 ASSERT_FALSE(emission);
                 EXPECT_EQ(JitCodeError::UnsupportedInstruction,
                           emission.error());
