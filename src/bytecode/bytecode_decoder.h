@@ -4,11 +4,11 @@
 #include "bytecode/bytecode_instruction.h"
 #include "bytecode/code_object.h"
 
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <span>
 #include <vector>
 
 namespace cl
@@ -31,7 +31,6 @@ namespace cl
 
         BytecodeInstructionIterator() = default;
         uint32_t instruction_index() const { return index_; }
-        BytecodeBlockId exception_handler_block_id() const;
 
         BytecodeInstruction operator*() const;
         BytecodeInstructionIterator &operator++();
@@ -103,6 +102,14 @@ namespace cl
         uint32_t end_instruction_;
     };
 
+    // Half-open instruction indices relative to the start of the block.
+    struct ProtectedSpan
+    {
+        uint32_t first_instruction;
+        uint32_t end_instruction;
+        BytecodeBlockId handler_block_id;
+    };
+
     class BytecodeBlock
     {
     public:
@@ -120,6 +127,12 @@ namespace cl
             return successors_;
         }
 
+        // Sorted and disjoint, with exception table priority already resolved.
+        std::span<const ProtectedSpan> protected_spans() const
+        {
+            return protected_spans_;
+        }
+
         BytecodeInstructionRange instructions() const
         {
             return {decoder_, first_instruction_, end_instruction_};
@@ -135,12 +148,16 @@ namespace cl
         {
         }
 
+        void add_protected_span(uint32_t first, uint32_t end,
+                                BytecodeBlockId handler_block_id);
+
         const BytecodeDecoder *decoder_;
         BytecodeBlockId id_;
         uint32_t first_instruction_;
         uint32_t end_instruction_;
         std::vector<BytecodeBlockId> predecessors_;
         std::vector<BytecodeBlockId> successors_;
+        std::vector<ProtectedSpan> protected_spans_;
     };
 
     class BytecodeDecoder
@@ -179,18 +196,7 @@ namespace cl
         std::vector<uint32_t> instruction_offsets_;
         std::vector<BytecodeBlock> blocks_;
         std::vector<BytecodeBlockId> exception_handler_block_ids_;
-        // Empty for code without exception handlers.
-        std::vector<BytecodeBlockId> exception_handler_by_instruction_;
     };
-
-    inline BytecodeBlockId
-    BytecodeInstructionIterator::exception_handler_block_id() const
-    {
-        assert(index_ < end_);
-        return decoder_->exception_handler_by_instruction_.empty()
-                   ? BytecodeDecoder::InvalidBlockId
-                   : decoder_->exception_handler_by_instruction_[index_];
-    }
 
     inline uint32_t BytecodeBlock::start_pc_offset() const
     {

@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -356,9 +357,13 @@ TEST(BytecodeDecoder, exposes_entry_and_exception_handler_blocks)
     ASSERT_EQ(1, decoder.exception_handler_block_ids().size());
     EXPECT_EQ(handler.id(), decoder.exception_handler_block_ids()[0]);
     // The jump after the unconditional raise was discarded before the handler.
-    BytecodeInstructionIterator raise = protected_block.instructions().end();
-    --raise;
-    EXPECT_EQ(handler.id(), raise.exception_handler_block_id());
+    std::span<const ProtectedSpan> spans = protected_block.protected_spans();
+    ASSERT_EQ(1u, spans.size());
+    EXPECT_EQ(handler.id(), spans.front().handler_block_id);
+    BytecodeInstructionRange instructions = protected_block.instructions();
+    EXPECT_EQ(instructions.end().instruction_index() -
+                  instructions.begin().instruction_index(),
+              spans.front().end_instruction);
     ASSERT_EQ(1, handler.successors().size());
     EXPECT_EQ(find_block(decoder, 19).id(), handler.successors()[0]);
 
@@ -380,12 +385,7 @@ TEST(BytecodeDecoder, discards_unreachable_implicit_return)
     EXPECT_EQ(0, decoder.blocks().front().start_pc_offset());
     EXPECT_TRUE(decoder.blocks().front().predecessors().empty());
     EXPECT_TRUE(decoder.blocks().front().successors().empty());
-    EXPECT_EQ(BytecodeDecoder::InvalidBlockId,
-              decoder.blocks()
-                  .front()
-                  .instructions()
-                  .begin()
-                  .exception_handler_block_id());
+    EXPECT_TRUE(decoder.blocks().front().protected_spans().empty());
 }
 
 TEST(BytecodeDecoder, exception_spans_do_not_split_blocks)
@@ -415,39 +415,54 @@ TEST(BytecodeDecoder, exception_spans_do_not_split_blocks)
     EXPECT_EQ(decoder.blocks()[1].id(),
               decoder.exception_handler_block_ids()[0]);
 
-    BytecodeInstructionIterator instruction =
-        decoder.blocks()[0].instructions().begin();
-    EXPECT_EQ(BytecodeDecoder::InvalidBlockId,
-              instruction.exception_handler_block_id());
-    ++instruction;
-    EXPECT_EQ(decoder.blocks()[1].id(),
-              instruction.exception_handler_block_id());
-    ++instruction;
-    EXPECT_EQ(BytecodeDecoder::InvalidBlockId,
-              instruction.exception_handler_block_id());
+    std::span<const ProtectedSpan> spans =
+        decoder.blocks()[0].protected_spans();
+    ASSERT_EQ(1u, spans.size());
+    EXPECT_EQ(1u, spans[0].first_instruction);
+    EXPECT_EQ(2u, spans[0].end_instruction);
+    EXPECT_EQ(decoder.blocks()[1].id(), spans[0].handler_block_id);
+    EXPECT_TRUE(decoder.blocks()[1].protected_spans().empty());
 }
 
-TEST(BytecodeDecoder, instruction_handlers_follow_exception_table_priority)
+TEST(BytecodeDecoder, protected_spans_follow_exception_table_priority)
 {
     test::VmTestContext context;
-    CodeObject *code = context.compile_file(L"1\n2 << 3\n4\n5\n6\n");
+    CodeObject *code = context.compile_file(L"1\n2 << 3\n4\n5\n6\n7\n8\n9\n");
     std::vector<uint32_t> offsets;
     for(uint32_t pc = 0; pc < code->size();)
     {
         offsets.push_back(pc);
         pc = decode_instruction(*code, pc).next_pc_offset();
     }
-    ASSERT_GE(offsets.size(), 6u);
-    code->exception_table.push_back({offsets[2], offsets[4], offsets[4]});
-    code->exception_table.push_back({offsets[1], offsets[5], offsets[5]});
+    ASSERT_GE(offsets.size(), 9u);
+    // A nested handler splits the outer range within the first block.
+    // The outer range continues into the next block and shadows part of
+    // the final range, which extends to the end of the code.
+    code->exception_table.push_back({offsets[2], offsets[4], offsets[6]});
+    code->exception_table.push_back({offsets[1], offsets[7], offsets[8]});
     code->exception_table.push_back(
-        {offsets[5], static_cast<uint32_t>(code->size()), offsets[4]});
+        {offsets[3], static_cast<uint32_t>(code->size()), offsets[6]});
 
     BytecodeDecoder decoder(*code);
+    ASSERT_EQ(3u, decoder.blocks().size());
+    ASSERT_EQ(3u, decoder.blocks()[0].protected_spans().size());
+    ASSERT_EQ(2u, decoder.blocks()[1].protected_spans().size());
+    ASSERT_EQ(1u, decoder.blocks()[2].protected_spans().size());
+
     uint32_t index = 0;
     for(const BytecodeBlock &block: decoder.blocks())
     {
         BytecodeInstructionRange instructions = block.instructions();
+        uint32_t first = instructions.begin().instruction_index();
+        uint32_t end = instructions.end().instruction_index() - first;
+        uint32_t previous_end = 0;
+        for(const ProtectedSpan &span: block.protected_spans())
+        {
+            EXPECT_LE(previous_end, span.first_instruction);
+            EXPECT_LT(span.first_instruction, span.end_instruction);
+            EXPECT_LE(span.end_instruction, end);
+            previous_end = span.end_instruction;
+        }
         for(BytecodeInstructionIterator it = instructions.begin();
             it != instructions.end(); ++it)
         {
@@ -459,8 +474,13 @@ TEST(BytecodeDecoder, instruction_handlers_follow_exception_table_priority)
                 handler == nullptr
                     ? BytecodeDecoder::InvalidBlockId
                     : find_block(decoder, handler->handler_pc).id();
-            EXPECT_EQ(expected, it.exception_handler_block_id())
-                << "instruction " << index;
+            uint32_t local = index - first;
+            BytecodeBlockId actual = BytecodeDecoder::InvalidBlockId;
+            for(const ProtectedSpan &span: block.protected_spans())
+                if(span.first_instruction <= local &&
+                   local < span.end_instruction)
+                    actual = span.handler_block_id;
+            EXPECT_EQ(expected, actual) << "instruction " << index;
             ++index;
         }
     }

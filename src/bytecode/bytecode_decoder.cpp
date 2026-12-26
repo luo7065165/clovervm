@@ -146,29 +146,6 @@ namespace cl
             }
         }
 
-        if(!code_object_.exception_table.empty())
-        {
-            exception_handler_by_instruction_.resize(instruction_count,
-                                                     InvalidBlockId);
-            // Match CodeObject::find_exception_handler: the first covering
-            // entry wins, including when protected ranges overlap.
-            for(const ExceptionTableEntry &entry: code_object_.exception_table)
-            {
-                BytecodeBlockId handler_block_id =
-                    block_at_offset[entry.handler_pc];
-                assert(handler_block_id != InvalidBlockId);
-                uint32_t first = instruction_index_at(entry.start_pc);
-                uint32_t end = instruction_index_at(entry.end_pc);
-                for(uint32_t index = first; index < end; ++index)
-                {
-                    if(exception_handler_by_instruction_[index] ==
-                       InvalidBlockId)
-                        exception_handler_by_instruction_[index] =
-                            handler_block_id;
-                }
-            }
-        }
-
         for(BytecodeBlock &block: blocks_)
         {
             uint32_t last_pc_offset =
@@ -205,6 +182,51 @@ namespace cl
         }
         discard_unreachable_blocks();
         assert(blocks_.front().predecessors_.empty());
+
+        // Pruning can renumber handlers. Use their final IDs for all spans.
+        for(BytecodeBlockId handler: exception_handler_block_ids_)
+            block_at_offset[blocks_[handler].start_pc_offset()] = handler;
+
+        for(const ExceptionTableEntry &entry: code_object_.exception_table)
+        {
+            BytecodeBlockId handler = block_at_offset[entry.handler_pc];
+            assert(handler != InvalidBlockId);
+            uint32_t first = instruction_index_at(entry.start_pc);
+            uint32_t end = instruction_index_at(entry.end_pc);
+            std::vector<BytecodeBlock>::iterator block =
+                std::ranges::upper_bound(blocks_, first, {},
+                                         &BytecodeBlock::end_instruction_);
+            for(; block != blocks_.end() && block->first_instruction_ < end;
+                ++block)
+            {
+                uint32_t start = block->first_instruction_;
+                block->add_protected_span(
+                    std::max(first, start) - start,
+                    std::min(end, block->end_instruction_) - start, handler);
+            }
+        }
+    }
+
+    void BytecodeBlock::add_protected_span(uint32_t first, uint32_t end,
+                                           BytecodeBlockId handler_block_id)
+    {
+        // Earlier table entries win. Fill only the gaps between their spans.
+        std::vector<ProtectedSpan>::iterator span = std::ranges::upper_bound(
+            protected_spans_, first, {}, &ProtectedSpan::end_instruction);
+        while(first < end && span != protected_spans_.end() &&
+              span->first_instruction < end)
+        {
+            if(first < span->first_instruction)
+            {
+                span = protected_spans_.insert(
+                    span, {first, span->first_instruction, handler_block_id});
+                ++span;
+            }
+            first = span->end_instruction;
+            ++span;
+        }
+        if(first < end)
+            protected_spans_.insert(span, {first, end, handler_block_id});
     }
 
     void BytecodeDecoder::discard_unreachable_blocks()
@@ -269,14 +291,6 @@ namespace cl
         {
             handler = new_id[handler];
             assert(handler != InvalidBlockId);
-        }
-        for(BytecodeBlockId &handler: exception_handler_by_instruction_)
-        {
-            if(handler != InvalidBlockId)
-            {
-                handler = new_id[handler];
-                assert(handler != InvalidBlockId);
-            }
         }
         blocks_ = std::move(reachable_blocks);
     }
