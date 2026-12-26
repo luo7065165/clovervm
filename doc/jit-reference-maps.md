@@ -4,9 +4,14 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Complete through Machine IR. Executable polls and collecting calls are unsupported. |
+| Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization transfers the maps to the Machine graph. |
+| Validated against | `fbe8214d` (2026-12-27) |
+| Supersedes | N/A |
+
+Reference maps are complete through Machine IR. The emitter rejects
+executable polls and collecting calls.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
