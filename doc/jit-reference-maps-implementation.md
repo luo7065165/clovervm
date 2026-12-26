@@ -253,11 +253,19 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 - [x] Test operand traversal, reconstruction, unused results and printed
   target identity, including distinct closure operands sharing a target.
 
+### Prerequisite for 9b. Support indirect instruction attributes
+
+- [x] When attributes cannot fit inline, allocate them together with the
+  operands. Store the attribute offset in slot 0 and the operand offset in
+  slot 2. Keep the operand count and traversal unchanged.
+- [x] Use the family layout for typed attribute access and record attribute
+  indirection in family metadata for generic reference map and side exit IDs.
+
 ### 9b. Lower managed calls to MachineSSA
 
-- [ ] Fit the compiled target, return offset and reference map ID into the
-  instruction layout. Variadic operands currently leave two inline words
-  for attributes.
+- [ ] Test indirect storage of the compiled target, return offset and
+  reference map ID with zero and multiple arguments, including generic ID
+  access, operand traversal and reconstruction after storage growth.
 - [ ] Lower both families to their `WithRefMap` variants. Preserve result
   uses, allocate distinct IDs and apply the same mapped-call reservation
   and stack-only verification rules to each.

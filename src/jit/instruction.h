@@ -634,6 +634,7 @@ namespace cl::jit
         uint8_t inline_slot_count;
         bool has_variadic_operands;
         bool operands_are_indirect;
+        bool attributes_are_indirect;
     };
 
     const InstructionFamilyMetadata &
@@ -900,6 +901,9 @@ namespace cl::jit
 
         static constexpr size_t InlineSlotCount =
             InstructionEntry::InlineSlotCount;
+        // When both ranges are indirect they share one allocation, attributes
+        // first.
+        static constexpr size_t IndirectAttributeSlot = 0;
         static constexpr size_t IndirectOperandSlot = InlineSlotCount - 1;
         static constexpr uint16_t IndirectOperandsBit =
             InstructionEntry::IndirectOperandsBit;
@@ -1017,16 +1021,25 @@ namespace cl::jit
                    0;
         }
 
-        template <size_t Index, typename Storage>
-        const Slot *inline_words_at() const
+        template <bool Indirect, size_t Index, typename Storage>
+        const Slot *attribute_words_at() const
         {
-            static_assert(Index + sizeof(Storage) / sizeof(Slot) <=
-                          InlineSlotCount);
-            static_assert(inline_storage_is_aligned(Index, sizeof(Storage)));
-            return entry().slots_ + Index;
+            constexpr size_t width = sizeof(Storage) / sizeof(Slot);
+            if constexpr(Indirect)
+                return indirect_attribute_words(Index, width);
+            else
+            {
+                static_assert(Index + width <= InlineSlotCount);
+                static_assert(
+                    inline_storage_is_aligned(Index, sizeof(Storage)));
+                return entry().slots_ + Index;
+            }
         }
 
     private:
+        const Slot *indirect_attribute_words(size_t index, size_t width) const;
+        Slot attribute_word(uint8_t index,
+                            const InstructionFamilyMetadata &metadata) const;
         const InstructionEntry &entry() const;
 
         const CompilationStorage *storage_;
@@ -1566,9 +1579,9 @@ namespace cl::jit
         sizeof(InstructionAttributeStorage_##attribute_class) / sizeof(Slot);
 #define CL_JIT_WRITE_FIXED_INLINE(name, ...)                                   \
     inline_slots[index++] = encode_instruction_operand(name);
-#define CL_JIT_WRITE_ATTRIBUTE_INLINE(name, attribute_class)                   \
+#define CL_JIT_WRITE_ATTRIBUTE(name, attribute_class)                          \
     encode_instruction_attribute_##attribute_class(                           \
-        storage, inline_slots.data() + index, name);                           \
+        storage, attribute_slots.data() + index, name);                        \
     index +=                                                                   \
         sizeof(InstructionAttributeStorage_##attribute_class) / sizeof(Slot);
 #define CL_JIT_WRITE_INDIRECT_FIXED(name, ...)                                 \
@@ -1621,8 +1634,8 @@ namespace cl::jit
         constexpr size_t index = attribute_slot(AttributeIndex::name);         \
         return decode_instruction_attribute_##attribute_class(                 \
             storage(),                                                        \
-            inline_words_at<index,                                             \
-                            InstructionAttributeStorage_##attribute_class>());  \
+            attribute_words_at<AttributesAreIndirect, index,                   \
+                               InstructionAttributeStorage_##attribute_class>());\
     }
 #define CL_JIT_DECLARE_SINGLETON_IDENTITY(name)                               \
     static constexpr name##Subkind Subkind = name##Subkind::name;             \
@@ -1693,6 +1706,10 @@ namespace cl::jit
             IsVariadic ||                                                      \
             FixedOperandCount + AttributeWordCount > InlineSlotCount ||        \
             !DirectAttributesAligned;                                          \
+        static constexpr bool AttributesAreIndirect =                          \
+            OperandsAreIndirect &&                                             \
+            (AttributeWordCount > IndirectOperandSlot ||                       \
+             !IndirectAttributesAligned);                                      \
                                                                                \
         name##Subkind subkind() const                                          \
         {                                                                      \
@@ -1720,7 +1737,7 @@ namespace cl::jit
                      CL_JIT_COUNT_INDIRECT_VARIADIC,                           \
                      CL_JIT_COUNT_INDIRECT_PROGRAM_VALUES)                     \
             attributes(CL_JIT_IGNORE_ARGUMENT)                                \
-            return n_slots;                                                    \
+            return n_slots + (AttributesAreIndirect ? AttributeWordCount : 0); \
         }                                                                      \
                                                                                \
     operands(CL_JIT_DECLARE_FIXED_ACCESSOR, CL_JIT_DECLARE_VARIADIC_ACCESSOR,  \
@@ -1744,9 +1761,6 @@ namespace cl::jit
             OperandsAreIndirect ? InlineSlotCount                              \
                                 : AttributeBase + AttributeWordCount;          \
         static_assert(InlineSlotCountForKind <= InlineSlotCount);              \
-        static_assert(!OperandsAreIndirect ||                                  \
-                      AttributeWordCount + 1 <= InlineSlotCount);              \
-        static_assert(!OperandsAreIndirect || IndirectAttributesAligned);      \
                                                                                \
     public:                                                                    \
         attributes(CL_JIT_DECLARE_ATTRIBUTE_ACCESSOR)                          \
@@ -1781,10 +1795,21 @@ namespace cl::jit
             size_t index = 0;                                                  \
             operands(CL_JIT_WRITE_FIXED_INLINE, CL_JIT_SKIP_INLINE,            \
                      CL_JIT_SKIP_INLINE)                                       \
-            attributes(CL_JIT_WRITE_ATTRIBUTE_INLINE)                         \
-            (void)index;                                                       \
-            assert(index == inline_slots.size());                              \
+            initialize_attributes(                                             \
+                storage, std::span<Slot>(inline_slots).subspan(index),         \
+                attributes(CL_JIT_PASS_ARGUMENT){});                           \
             return inline_slots;                                               \
+        }                                                                      \
+                                                                               \
+        static void initialize_attributes(                                     \
+            CompilationStorage *storage, std::span<Slot> attribute_slots,      \
+            attributes(CL_JIT_DECLARE_ATTRIBUTE_PARAMETER)                     \
+                InstructionConstructorEnd = {})                                \
+        {                                                                      \
+            size_t index = 0;                                                  \
+            attributes(CL_JIT_WRITE_ATTRIBUTE)                                 \
+            (void)index;                                                       \
+            assert(index == attribute_slots.size());                           \
         }                                                                      \
                                                                                \
         static void initialize_indirect_slots(                                 \
@@ -1813,17 +1838,24 @@ namespace cl::jit
                 attributes(CL_JIT_DECLARE_ATTRIBUTE_PARAMETER)                 \
                     InstructionConstructorEnd = {})                            \
         {                                                                      \
-            initialize_indirect_slots(                                        \
+            std::array<Slot, InlineSlotCount> inline_slots{};                  \
+            std::span<Slot> attribute_slots = inline_slots;                    \
+            if constexpr(AttributesAreIndirect)                                \
+            {                                                                  \
+                inline_slots[IndirectAttributeSlot] = indirect_offset;         \
+                attribute_slots = indirect_slots.first(AttributeWordCount);    \
+                indirect_slots = indirect_slots.subspan(AttributeWordCount);   \
+                indirect_offset += AttributeWordCount;                         \
+            }                                                                  \
+            initialize_attributes(storage,                                     \
+                                  attribute_slots.first(AttributeWordCount),   \
+                                  attributes(CL_JIT_PASS_ARGUMENT){});         \
+            inline_slots[IndirectOperandSlot] = indirect_offset;               \
+            initialize_indirect_slots(                                         \
                 indirect_slots,                                                \
                 operands(CL_JIT_PASS_ARGUMENT, CL_JIT_PASS_ARGUMENT,           \
                          CL_JIT_PASS_ARGUMENT)                                 \
                     attributes(CL_JIT_PASS_ARGUMENT){});                       \
-            std::array<Slot, InlineSlotCount> inline_slots{};                   \
-            size_t index = 0;                                                  \
-            attributes(CL_JIT_WRITE_ATTRIBUTE_INLINE)                         \
-            (void)index;                                                       \
-            assert(index == AttributeWordCount);                               \
-            inline_slots[IndirectOperandSlot] = indirect_offset;               \
             return inline_slots;                                               \
         }                                                                      \
                                                                                \
@@ -1968,7 +2000,7 @@ namespace cl::jit
 #undef CL_JIT_WRITE_INDIRECT_PROGRAM_VALUES
 #undef CL_JIT_WRITE_INDIRECT_VARIADIC
 #undef CL_JIT_WRITE_INDIRECT_FIXED
-#undef CL_JIT_WRITE_ATTRIBUTE_INLINE
+#undef CL_JIT_WRITE_ATTRIBUTE
 #undef CL_JIT_WRITE_FIXED_INLINE
 #undef CL_JIT_FIND_ATTRIBUTE_SLOT
 #undef CL_JIT_CHECK_ATTRIBUTE_ALIGNMENT

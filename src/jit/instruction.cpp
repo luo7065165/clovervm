@@ -37,20 +37,36 @@ namespace cl::jit
         return entry().slot(index);
     }
 
+    const Instruction::Slot *
+    Instruction::indirect_attribute_words(size_t index, size_t width) const
+    {
+        const uint32_t offset = slot(IndirectAttributeSlot);
+        return storage_->instruction_operands(offset, index + width).data() +
+               index;
+    }
+
+    Instruction::Slot
+    Instruction::attribute_word(uint8_t index,
+                                const InstructionFamilyMetadata &metadata) const
+    {
+        assert(index != InstructionFamilyMetadata::NoAttributeSlot);
+        if(metadata.attributes_are_indirect)
+            return *indirect_attribute_words(index, 1);
+        return slot(index);
+    }
+
     ReferenceMapId Instruction::reference_map_id() const
     {
-        const uint8_t index =
-            instruction_kind_metadata(kind()).reference_map_id_slot;
-        assert(index != InstructionFamilyMetadata::NoAttributeSlot);
-        return ReferenceMapId(slot(index));
+        const auto &metadata = instruction_kind_metadata(kind());
+        return ReferenceMapId(
+            attribute_word(metadata.reference_map_id_slot, metadata));
     }
 
     SideExitRegionId Instruction::side_exit_region() const
     {
-        const uint8_t index =
-            instruction_kind_metadata(kind()).side_exit_region_slot;
-        assert(index != InstructionFamilyMetadata::NoAttributeSlot);
-        return SideExitRegionId(slot(index));
+        const auto &metadata = instruction_kind_metadata(kind());
+        return SideExitRegionId(
+            attribute_word(metadata.side_exit_region_slot, metadata));
     }
 
     ProgramValueRefRange Instruction::side_exit_arguments() const
@@ -79,7 +95,8 @@ namespace cl::jit
             uint32_t side_exit_argument_start, uint8_t side_exit_region_slot,
             uint8_t reference_map_id_slot, uint8_t fixed_operand_count,
             uint8_t attribute_count, uint8_t inline_slot_count,
-            bool has_variadic_operands, bool operands_are_indirect)
+            bool has_variadic_operands, bool operands_are_indirect,
+            bool attributes_are_indirect)
         {
             assert(inline_slot_count <= Instruction::InlineSlotCount);
             assert(has_effects(may_effects, must_effects));
@@ -108,7 +125,8 @@ namespace cl::jit
                     attribute_count,
                     inline_slot_count,
                     has_variadic_operands,
-                    operands_are_indirect};
+                    operands_are_indirect,
+                    attributes_are_indirect};
         }
 
         InstructionFamilyMetadata
@@ -190,7 +208,8 @@ namespace cl::jit
                 InstructionFamilyMetadata::reference_map_id_slot_for<          \
                     name##Instruction>(),                                      \
                 fixed_operand_count, attribute_count, inline_slot_count,       \
-                has_variadic_operands, operands_are_indirect);                 \
+                has_variadic_operands, operands_are_indirect,                  \
+                name##Instruction::AttributesAreIndirect);                     \
         }
 #define CL_JIT_INSTRUCTION(name, ir_levels, result, effects, operands,         \
                            attributes)                                         \

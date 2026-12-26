@@ -291,6 +291,7 @@ namespace cl::jit
                       metadata.result_definition_kind);
             EXPECT_EQ(0u, copy.operand_count());
             EXPECT_FALSE(copy.operands_are_indirect());
+            EXPECT_FALSE(metadata.attributes_are_indirect);
             EXPECT_EQ(2u, metadata.attribute_count);
             EXPECT_EQ(kind == InstructionKind::RegisterMove ? 2u : 3u,
                       metadata.inline_slot_count);
@@ -356,6 +357,7 @@ namespace cl::jit
         EXPECT_EQ(1u, metadata.attribute_count);
         EXPECT_EQ(1u, metadata.inline_slot_count);
         EXPECT_FALSE(metadata.operands_are_indirect);
+        EXPECT_FALSE(metadata.attributes_are_indirect);
         EXPECT_EQ(id.value(), instruction.slot(0));
         EXPECT_TRUE(instruction.may_enter_safepoint());
         ASSERT_TRUE(instruction.has_reference_map());
@@ -401,6 +403,7 @@ namespace cl::jit
             EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
             EXPECT_TRUE(call.has_variadic_operands);
             EXPECT_TRUE(call.operands_are_indirect);
+            EXPECT_FALSE(call.attributes_are_indirect);
             EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
                       call.side_exit_argument_start);
         }
