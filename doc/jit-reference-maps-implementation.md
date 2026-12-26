@@ -233,10 +233,14 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 8d. Test native call boundaries
 
-- [ ] Test collecting calls with zero, seven and eight arguments. Cover
-  unused results, a raise-only helper, repeated inputs and a tagged
-  value surviving a collecting call.
-  Verify existing trusted calls still execute and mapped calls cannot emit.
+- [x] Test collecting calls with zero, seven and eight explicit arguments.
+  Check repeated inputs in `x1`–`x7` and an empty map when only the result
+  is needed after the call.
+- [x] Keep both native call forms when their results are unused. Check
+  that a raise-only helper resumes in the interpreter at the operator.
+- [x] Match tagged and unboxed spills to their reloads across a collecting
+  call. Include only the tagged slot in the map. Verify existing trusted
+  calls still execute and mapped calls cannot emit.
 
 ## 9. Lower managed calls with register arguments
 

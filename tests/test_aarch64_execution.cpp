@@ -44,6 +44,7 @@
 #include <cstring>
 #include <initializer_list>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -3779,6 +3780,142 @@ def replace_equal():
                                               cache, no_side_exit_thunk());
         ASSERT_FALSE(emission);
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+    }
+
+    TEST(AArch64Execution, MappedNativeCallArgumentRegisterLimit)
+    {
+        auto check = []<typename... Args>(
+                         Value (*target)(ThreadState *, Args...)) {
+            constexpr size_t arity = sizeof...(Args);
+            SCOPED_TRACE(arity);
+            CompilationSession session{test::compiler_thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            auto input = builder.emplace_parameter<ParameterInstruction>(entry);
+            std::vector<TaggedValueRef> args(arity, TaggedValueRef(input));
+            auto call = builder.emplace_instruction<NativeCallInstruction>(
+                entry, args, reinterpret_cast<TrustedHandlerTarget>(target));
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(call));
+            auto *graph = builder.finalize();
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+            if constexpr(arity == 8)
+            {
+                ASSERT_FALSE(allocation);
+                EXPECT_EQ(
+                    RegisterAllocationError::UnsupportedNativeCallArity,
+                    std::get<RegisterAllocationError>(allocation.error()));
+                return;
+            }
+
+            ASSERT_TRUE(allocation);
+            const auto &output = allocation.value();
+            const auto &machine = *output.graph;
+            ASSERT_EQ(1u, machine.reference_map_count());
+            const Block *block = machine.normal_entry_block();
+            const auto instructions = block->instructions();
+            auto found = std::ranges::find(
+                instructions, InstructionKind::NativeCallWithRefMap,
+                &Instruction::kind);
+            ASSERT_NE(instructions.end(), found);
+            auto mapped = (*found).as<NativeCallWithRefMapInstruction>();
+            ASSERT_EQ(arity, mapped.arguments().size());
+            for(size_t i = 0; i < arity; ++i)
+            {
+                EXPECT_EQ(input.id(), mapped.arguments()[i].instruction_id());
+                EXPECT_EQ(PhysicalLocation::reg(PhysicalRegister(
+                              RegisterClass::GPR, static_cast<uint8_t>(i + 1))),
+                          output.assignments.input(mapped, i));
+            }
+            EXPECT_EQ(PhysicalLocation::reg(x0),
+                      output.assignments.result(mapped.id()));
+            // All argument copies die Early and the result starts Late.
+            EXPECT_TRUE(
+                machine.reference_map(mapped.reference_map_id()).empty());
+        };
+        check(+[](ThreadState *) { return Value::None(); });
+        check(+[](ThreadState *, Value a, Value, Value, Value, Value, Value,
+                  Value) { return a; });
+        check(+[](ThreadState *, Value a, Value, Value, Value, Value, Value,
+                  Value, Value) { return a; });
+    }
+
+    TEST(AArch64Execution, MappedNativeCallOnlyReportsTaggedSpill)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto tagged = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto other = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto number = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(other));
+        std::array args{TaggedValueRef(tagged)};
+        auto target = erase_trusted_handler_target(
+            +[](ThreadState *, Value value) { return value; });
+        builder.emplace_instruction<NativeCallInstruction>(entry, args, target);
+        auto unboxed = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(tagged));
+        auto sum = builder.emplace_instruction<AddF64Instruction>(
+            entry, F64Ref(number), F64Ref(unboxed));
+        auto result =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(sum));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(result));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        ASSERT_EQ(1u, machine.reference_map_count());
+        const auto roots = machine.reference_map(ReferenceMapId(0));
+        ASSERT_EQ(1u, roots.size());
+        std::optional<StackLocation> tagged_slot;
+        std::optional<StackLocation> double_slot;
+        bool saw_call = false;
+        for(Instruction instruction:
+            machine.normal_entry_block()->instructions())
+        {
+            if(instruction.kind() == InstructionKind::RegisterStoreStack)
+            {
+                ASSERT_FALSE(saw_call);
+                auto store = instruction.as<RegisterStoreStackInstruction>();
+                EXPECT_EQ(StackLocationKind::SpillSlot,
+                          store.destination().kind());
+                auto &slot =
+                    store.source().register_class() == RegisterClass::GPR
+                        ? tagged_slot
+                        : double_slot;
+                ASSERT_FALSE(slot.has_value());
+                slot = store.destination();
+            }
+            else if(instruction.kind() == InstructionKind::NativeCallWithRefMap)
+            {
+                ASSERT_TRUE(tagged_slot);
+                ASSERT_TRUE(double_slot);
+                EXPECT_NE(*tagged_slot, *double_slot);
+                EXPECT_EQ(PhysicalLocation::stack(*tagged_slot), roots.front());
+                saw_call = true;
+            }
+            else if(instruction.kind() == InstructionKind::RegisterLoadStack)
+            {
+                ASSERT_TRUE(saw_call);
+                auto load = instruction.as<RegisterLoadStackInstruction>();
+                const bool tagged_load =
+                    load.destination().register_class() == RegisterClass::GPR;
+                auto &slot = tagged_load ? tagged_slot : double_slot;
+                ASSERT_TRUE(slot);
+                EXPECT_EQ(*slot, load.source());
+                EXPECT_EQ(PhysicalLocation::reg(load.destination()),
+                          tagged_load ? output.assignments.input(unboxed, 0)
+                                      : output.assignments.input(sum, 0));
+                slot.reset();
+            }
+        }
+        EXPECT_TRUE(saw_call);
+        EXPECT_FALSE(tagged_slot);
+        EXPECT_FALSE(double_slot);
     }
 
     TEST(AArch64Execution, NativeCallArgumentRegisterLimit)

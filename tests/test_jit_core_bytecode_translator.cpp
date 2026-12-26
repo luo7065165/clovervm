@@ -1274,6 +1274,49 @@ namespace cl::jit
                 .empty());
     }
 
+    TEST(JitCoreBytecodeTranslator, RaiseOnlyHandlerResumesAtOperator)
+    {
+        TranslatorFixture fixture;
+        fixture.code_builder.emit_lda_smi(0, 2).value();
+        const uint32_t pc =
+            fixture.code_builder
+                .emit_unary_op(0, Bytecode::Neg,
+                               OperatorBytecodeFormat::WithCache)
+                .value();
+        fixture.code_builder.emit_return(0).value();
+        CodeObject *code = fixture.code_builder.finalize().value();
+        fixture.context.vm().register_trusted_handler(
+            test_translated_unary_handler, TrustedHandlerEffects::Raise,
+            TrustedHandlerSemantics::Neg);
+        code->inline_caches.operator_caches[0] =
+            OperatorInlineCache::trusted_handler_call(
+                ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
+                TrustedResolution::call_trusted(test_translated_unary_handler),
+                nullptr, nullptr);
+
+        CoreBytecodeTranslator translator(fixture.context.vm(), *code,
+                                          fixture.graph_builder);
+        Block *entry = translator.translate()->normal_entry_block();
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::NoSafepointCall)
+                .empty());
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
+        const auto snapshots =
+            instructions_of_kind(entry, InstructionKind::Snapshot);
+        const auto resumes =
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
+        ASSERT_EQ(1u, snapshots.size());
+        ASSERT_EQ(1u, resumes.size());
+        EXPECT_EQ(
+            pc, snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
+        EXPECT_EQ(snapshots.front().id(),
+                  resumes.front()
+                      .as<ResumeInInterpreterInstruction>()
+                      .snapshot()
+                      .instruction_id());
+    }
+
     TEST(JitCoreBytecodeTranslator, LowersUnaryAndTernaryNoSafepointCalls)
     {
         TranslatorFixture fixture;
@@ -1335,6 +1378,13 @@ namespace cl::jit
         EXPECT_TRUE(
             instructions_of_kind(entry, InstructionKind::ResumeInInterpreter)
                 .empty());
+
+        // The following LdaSmi discards the unary result, but the call has
+        // effects.
+        ASSERT_TRUE(optimize_core_ir(fixture.session, *graph));
+        EXPECT_EQ(2u,
+                  instructions_of_kind(entry, InstructionKind::NoSafepointCall)
+                      .size());
     }
 
     TEST(JitCoreBytecodeTranslator, LowersAddSmiWithAnEmptyCacheToGuardedSMIAdd)
