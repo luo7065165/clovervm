@@ -138,12 +138,13 @@ namespace cl
         for(uint32_t index: analysis.named_bindings_in_slot_order)
         {
             const BindingInfo &binding = analysis.bindings[index];
-            assert(scope.size() <= binding.local_slot_idx);
-            scope.reserve_empty_slots(thread,
-                                      binding.local_slot_idx - scope.size());
-            [[maybe_unused]] int32_t slot = scope.register_slot_index_for_write(
-                thread, TValue<String>::from_value_assumed(binding.name));
-            assert(uint32_t(slot) == binding.local_slot_idx);
+            assert(int32_t(scope.size()) <= binding.local_slot_idx);
+            scope.reserve_empty_slots(thread, uint32_t(binding.local_slot_idx) -
+                                                  scope.size());
+            [[maybe_unused]] RegisterIndex slot =
+                scope.register_slot_index_for_write(
+                    thread, TValue<String>::from_value_assumed(binding.name));
+            assert(slot == binding.local_slot_idx);
         }
         assert(scope.size() <= analysis.n_slots);
         scope.reserve_empty_slots(thread, analysis.n_slots - scope.size());
@@ -561,7 +562,7 @@ namespace cl
                 return std::nullopt;
             }
 
-            return RegisterIndex(access.slot_idx);
+            return access.slot_idx;
         }
 
         Expected<ScopedRegister> codegen_node_into_a_register(int32_t node_idx)
@@ -687,7 +688,8 @@ namespace cl
         }
 
         Expected<void> codegen_comparison_fragment(int32_t node_idx,
-                                                   int32_t recv, int32_t prod)
+                                                   RegisterIndex recv,
+                                                   RegisterIndex prod)
         {
             AstKind kind = av.kinds[node_idx];
             assert(kind.node_kind ==
@@ -1393,7 +1395,7 @@ namespace cl
                     L"exactly 2 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
-            uint32_t callable = regs, destination = regs + 1;
+            RegisterIndex callable = regs, destination = regs + 1;
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), callable));
             CL_TRY(codegen_node(call_argument_value(args[1])));
@@ -1417,7 +1419,7 @@ namespace cl
                     L"exactly 3 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
-            uint32_t callable = regs, destination = regs + 1;
+            RegisterIndex callable = regs, destination = regs + 1;
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), callable));
             CL_TRY(codegen_node_into_specific_register(
@@ -1444,7 +1446,8 @@ namespace cl
                 L"keyword name must be a string literal"));
             uint8_t name_idx = CL_TRY(code_obj->allocate_constant(name));
             TemporaryReg regs(*code_obj, 3);
-            uint32_t callable = regs, destination = regs + 1, value = regs + 2;
+            RegisterIndex callable = regs, destination = regs + 1,
+                          value = regs + 2;
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), callable));
             CL_TRY(codegen_node_into_specific_register(
@@ -1622,7 +1625,7 @@ namespace cl
             return false;
         }
 
-        Expected<void> codegen_load_method(int32_t attr, uint32_t pair)
+        Expected<void> codegen_load_method(int32_t attr, RegisterIndex pair)
         {
             uint32_t source_offset = av.source_offsets[attr];
             uint8_t name =
@@ -1651,8 +1654,8 @@ namespace cl
                     codegen_node_into_specific_register(children[0], callable));
             }
             TemporaryReg containers(*code_obj, 2);
-            uint32_t positional = containers;
-            uint32_t keywords = containers + 1;
+            RegisterIndex positional = containers;
+            RegisterIndex keywords = containers + 1;
             uint32_t positional_count = 0, starred_count = 0;
             for(int32_t arg: args)
             {
@@ -1997,7 +2000,7 @@ namespace cl
 
         Expected<void> codegen_slice_part_into_register(uint32_t source_offset,
                                                         int32_t part_idx,
-                                                        uint32_t reg)
+                                                        RegisterIndex reg)
         {
             if(part_idx >= 0)
             {
@@ -2316,7 +2319,7 @@ namespace cl
 
         Expected<void> emit_context_exit_call(uint32_t source_offset,
                                               RegisterIndex manager_reg,
-                                              uint32_t call_args)
+                                              RegisterIndex call_args)
         {
             CL_TRY(code_obj->emit_mov(source_offset, call_args, manager_reg));
             CL_TRY(code_obj->emit_call_special_method(
@@ -2886,7 +2889,7 @@ namespace cl
 
         Expected<void> codegen_iterator_driven_for_loop(
             uint32_t source_offset, int32_t target_idx, int32_t body_idx,
-            uint32_t iterator_reg, JumpTarget &else_target,
+            RegisterIndex iterator_reg, JumpTarget &else_target,
             JumpTarget &break_target)
         {
             JumpTarget loop_start_target(code_obj);
@@ -3057,14 +3060,14 @@ namespace cl
                 CL_TRY(codegen_node_into_a_register(children[0]));
             TemporaryReg intermediate_regs(*code_obj,
                                            children.size() > 3 ? 2 : 1);
-            int32_t first_intermediate_reg = intermediate_regs;
-            int32_t recv = recv_reg.reg;
+            RegisterIndex first_intermediate_reg = intermediate_regs;
+            RegisterIndex recv = recv_reg.reg;
             for(size_t i = 1; i < children.size(); ++i)
             {
                 bool last = i == children.size() - 1;
                 // Only the temporaries are destinations. The
                 // initial receiver may be a borrowed local.
-                int32_t prod =
+                RegisterIndex prod =
                     last ? -1 : first_intermediate_reg + int32_t((i - 1) % 2);
 
                 CL_TRY(codegen_comparison_fragment(children[i], recv, prod));

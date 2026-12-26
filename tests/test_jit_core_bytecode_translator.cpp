@@ -1107,9 +1107,10 @@ namespace cl::jit
                                            uint32_t(temporaries) + 1)
                     .value();
             fixture.code_builder.emit_return(0).value();
-            first_offset = fixture.code_builder.encode_reg(temporaries);
+            first_offset =
+                fixture.code_builder.frame_offset_for_register(temporaries);
             second_offset =
-                fixture.code_builder.encode_reg(uint32_t(temporaries) + 1);
+                fixture.code_builder.frame_offset_for_register(temporaries + 1);
         }
         ControlFlowGraph *graph = fixture.translate();
         Block *entry = graph->normal_entry_block();
