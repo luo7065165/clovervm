@@ -12,6 +12,28 @@
 
 namespace cl::jit
 {
+    TEST(JitSideExitLowering, SinksUninitializedWithoutBindingAnInput)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Core);
+        Block *entry = builder.emplace_block();
+        auto empty =
+            builder.emplace_instruction<UninitializedInstruction>(entry);
+        std::array captured = {ProgramValueRef(empty)};
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, captured, BytecodePCOffset{17});
+        builder.emplace_instruction<ResumeInInterpreterInstruction>(
+            entry, SnapshotRef(snapshot));
+        ControlFlowGraph *graph = builder.finalize();
+        auto sunk = select_side_exit_sunk_instructions(*graph);
+        ASSERT_TRUE(sunk.contains(empty.id()));
+        ASSERT_TRUE(lower_side_exits(session, *graph, sunk));
+        ASSERT_EQ(1u, entry->instructions().size());
+        auto owner = entry->instruction_at(0)
+                         .as<ResumeInInterpreterWithSideExitInstruction>();
+        EXPECT_EQ(0u, owner.side_exit_arguments().size());
+    }
+
     TEST(JitSideExitLowering,
          ClonesSunkInstructionsInProgramOrderAndBindsTheirInputs)
     {

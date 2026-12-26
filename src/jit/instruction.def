@@ -379,7 +379,8 @@ CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 
 #define CL_JIT_Uninitialized_OPERANDS(fixed, variadic, snapshot_values)
 #define CL_JIT_Uninitialized_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Uninitialized, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+CL_JIT_INSTRUCTION(Uninitialized,
+                   CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
                    CL_JIT_Uninitialized_OPERANDS,
