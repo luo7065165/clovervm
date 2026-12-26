@@ -341,6 +341,13 @@ namespace cl::jit
                     return RewriteResult::erase();
                 }
 
+                if(instruction.kind() == InstructionKind::Poll)
+                {
+                    return RewriteResult::replace(
+                        context.make_instruction<PollWithRefMapInstruction>(
+                            context.emplace_reference_map()));
+                }
+
                 auto found = plan_by_owner_.find(instruction.id());
                 if(found == plan_by_owner_.end())
                 {

@@ -322,6 +322,22 @@ namespace cl::jit
         EXPECT_FALSE(valid_stack_location_kind_attribute(0x100u));
     }
 
+    TEST(JitInstructionSchema, CorePollHasSafepointEffectWithoutMap)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        const Instruction poll = builder.make_instruction<PollInstruction>();
+        const auto &metadata = instruction_kind_metadata(poll.kind());
+        EXPECT_EQ(IRLevelMask::Core, metadata.allowed_ir_levels);
+        EXPECT_EQ(EffectProfile::None, metadata.must_effects);
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint, metadata.may_effects);
+        EXPECT_EQ(ResultClass::None, poll.result_class());
+        EXPECT_EQ(0u, poll.operand_count());
+        EXPECT_EQ(0u, metadata.attribute_count);
+        EXPECT_TRUE(poll.may_enter_safepoint());
+        EXPECT_FALSE(poll.has_reference_map());
+    }
+
     TEST(JitInstructionSchema, PollCarriesOneInlineReferenceMapId)
     {
         CompilationSession session{test::compiler_thread()};

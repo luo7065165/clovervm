@@ -186,12 +186,12 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 7. Lower Core polls
 
-- [ ] Add the standalone Core `Poll` carrying the effect and no ID.
-  Preserve reachable polls during optimization. Keep scheduling within
-  the block and respect effect ordering and pointer lifetimes.
-- [ ] Lower each poll to `PollWithRefMap` with a fresh ID in the rewrite
+- [x] Add the standalone Core `Poll` carrying the effect and no ID.
+  Preserve reachable polls in their original instruction order through
+  optimization and lowering.
+- [x] Lower each poll to `PollWithRefMap` with a fresh ID in the rewrite
   from step 1. Preserve the effect and commit the empty entry with its owner.
-- [ ] Run optimized Core graphs through the shared AArch64 entry point.
+- [x] Run optimized Core graphs through the shared AArch64 entry point.
   Check instruction order, ID ownership, inserted copies and printed
   maps. Verify no-stop graphs retain existing behavior.
 

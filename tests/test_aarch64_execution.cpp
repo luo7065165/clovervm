@@ -13,6 +13,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/core_bytecode_translator.h"
+#include "jit/core_ir_optimization.h"
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/ir_print.h"
@@ -3896,6 +3897,91 @@ def replace_equal():
                       {static_cast<uint64_t>(Value::None().as.integer)}));
     }
 
+    TEST(AArch64Execution, LowersOptimizedCorePollsInPlace)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto before = builder.emplace_instruction<PollInstruction>(entry);
+        builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        auto unbox = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(value));
+        auto after = builder.emplace_instruction<PollInstruction>(entry);
+        auto neg = builder.emplace_instruction<NegF64Instruction>(
+            entry, F64Ref(unbox));
+        auto box =
+            builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(neg));
+        builder.emplace_instruction<BareReturnInstruction>(entry,
+                                                           TaggedValueRef(box));
+        ControlFlowGraph *graph = builder.finalize();
+
+        auto optimization = optimize_core_ir(session, *graph);
+        ASSERT_TRUE(optimization);
+        EXPECT_TRUE(optimization.value());
+        ASSERT_EQ(6u, entry->instructions().size());
+        EXPECT_EQ(before.id(), entry->instruction_at(0).id());
+        EXPECT_EQ(unbox.id(), entry->instruction_at(1).id());
+        EXPECT_EQ(after.id(), entry->instruction_at(2).id());
+        EXPECT_EQ(0u, graph->reference_map_count());
+        EXPECT_EQ("poll", format_instruction(*graph, before));
+
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        ASSERT_EQ(IRLevel::MachineSSA, graph->ir_level());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        ASSERT_EQ(8u, entry->instructions().size());
+        EXPECT_EQ(unbox.id(), entry->instruction_at(2).id());
+        const auto &output = allocation.value();
+        const ControlFlowGraph &machine = *output.graph;
+        ASSERT_EQ(2u, machine.reference_map_count());
+        const Block *block = machine.normal_entry_block();
+        ASSERT_EQ(8u, block->instructions().size());
+        EXPECT_EQ(unbox.id(), block->instruction_at(2).id());
+        for(uint32_t i = 0; i < 2; ++i)
+        {
+            const ReferenceMapId id(i);
+            const Instruction poll = entry->instruction_at(1 + 2 * i);
+            ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
+            EXPECT_TRUE(poll.may_enter_safepoint());
+            EXPECT_EQ(id, poll.reference_map_id());
+            EXPECT_TRUE(graph->reference_map(id).empty());
+            EXPECT_EQ(poll.id(), block->instruction_at(1 + 2 * i).id());
+        }
+        // Unboxing consumes the only tagged value before the second poll.
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm0 [x0]}",
+                  format_instruction(machine, block->instruction_at(1)));
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm1 []}",
+                  format_instruction(machine, block->instruction_at(3)));
+    }
+
+    TEST(AArch64Execution, CorePollPrecedesReturnRegisterCopy)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        builder.emplace_parameter<ParameterInstruction>(entry);
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(5u, block->instructions().size());
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm0 [x1]}",
+                  format_instruction(*output.graph, block->instruction_at(1)));
+        ASSERT_EQ(InstructionKind::RegisterMove,
+                  block->instruction_at(3).kind());
+        auto move = block->instruction_at(3).as<RegisterMoveInstruction>();
+        EXPECT_EQ(x1, move.source());
+        EXPECT_EQ(x0, move.destination());
+    }
+
     TEST(AArch64Execution, ObserverReceivesMachineGraphWithoutTransfers)
     {
         class Observer : public JitCompilationObserver
@@ -3904,6 +3990,7 @@ def replace_equal():
             void on_machine_ssa_ir(const ControlFlowGraph &graph) override
             {
                 EXPECT_EQ(IRLevel::MachineSSA, graph.ir_level());
+                EXPECT_EQ(0u, graph.reference_map_count());
                 saw_ssa = true;
             }
 
@@ -3911,6 +3998,7 @@ def replace_equal():
                                const EffectiveAssignments &assignments) override
             {
                 EXPECT_TRUE(saw_ssa);
+                EXPECT_EQ(0u, graph.reference_map_count());
                 EXPECT_EQ(IRLevel::Machine, graph.ir_level());
                 const Block *entry = graph.normal_entry_block();
                 ASSERT_EQ(1u, entry->instructions().size());
@@ -3930,6 +4018,7 @@ def replace_equal():
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(input));
         ControlFlowGraph *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
         Observer observer;
         CodeCache cache;
         ASSERT_TRUE(compile_to_aarch64(session, *graph, cache,
