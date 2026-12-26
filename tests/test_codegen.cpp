@@ -2471,9 +2471,9 @@ TEST(Codegen,
             continue;
         found = true;
         ASSERT_EQ(4u, instruction.operands().size());
-        uint32_t callable = instruction.operands()[0].value;
-        uint32_t containers = instruction.operands()[1].value;
-        uint32_t outgoing = instruction.operands()[2].value;
+        RegisterIndex callable = instruction.operands()[0].value;
+        RegisterIndex containers = instruction.operands()[1].value;
+        RegisterIndex outgoing = instruction.operands()[2].value;
         EXPECT_LT(callable, outgoing);
         EXPECT_LT(containers + 1, outgoing);
         ASSERT_EQ(3u, instruction.sources().size());
@@ -2667,7 +2667,7 @@ TEST(Codegen, loop_mixed_storage_is_cleared_only_in_the_prologue)
             module->constant_table[0].value().get_ptr<CodeObject>();
         auto enter = decode_instruction(*function, 0);
         ASSERT_EQ(Bytecode::Enter, enter.encoded_opcode());
-        EXPECT_EQ(0u, enter.operands()[0].value & 1);
+        EXPECT_EQ(0, enter.operands()[0].value & 1);
         EXPECT_GE(enter.operands()[0].value, test_case.minimum_locals);
     }
 }
@@ -2792,7 +2792,7 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
 {
     test::VmTestContext context;
     CodeObject *code = context.compile_file(L"obj.method(*source, **keys)");
-    std::optional<uint32_t> pair;
+    std::optional<RegisterIndex> pair;
     bool found_call = false;
     BytecodeDecoder decoder(*code);
     for(const auto &block: decoder.blocks())
@@ -2816,8 +2816,8 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
             EXPECT_EQ(*pair, instruction.operands()[0].value);
             EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache,
                       instruction.operands()[3].kind);
-            uint32_t containers = instruction.operands()[1].value;
-            uint32_t outgoing = instruction.operands()[2].value;
+            RegisterIndex containers = instruction.operands()[1].value;
+            RegisterIndex outgoing = instruction.operands()[2].value;
             EXPECT_LT(*pair + 1, containers);
             EXPECT_LT(containers + 1, outgoing);
             ASSERT_EQ(4u, instruction.sources().size());

@@ -200,8 +200,9 @@ namespace cl::jit
             case Bytecode::LdaConstant:
                 {
                     assert(instruction.operands().size() == 1);
-                    uint32_t index = instruction.operands()[0].value;
-                    assert(index < code_object_.constant_table.size());
+                    int32_t index = instruction.operands()[0].value;
+                    assert(index >= 0 &&
+                           size_t(index) < code_object_.constant_table.size());
                     outputs.push_back(emit_constant(
                         block, code_object_.constant_table[index].value()));
                     break;
@@ -211,8 +212,8 @@ namespace cl::jit
                 assert(instruction.operands().back().kind ==
                        BytecodeOperandKind::Smi8);
                 outputs.push_back(emit_constant(
-                    block, Value::from_smi(
-                               instruction.operands().back().signed_value())));
+                    block,
+                    Value::from_smi(instruction.operands().back().value)));
                 break;
             case Bytecode::LdaTrue:
                 outputs.push_back(emit_constant(block, Value::True()));
@@ -688,8 +689,7 @@ namespace cl::jit
             if(has_immediate_rhs)
             {
                 return tagged(emit_constant(
-                    block,
-                    Value::from_smi(instruction.operands()[0].signed_value())));
+                    block, Value::from_smi(instruction.operands()[0].value)));
             }
             return TaggedValueRef(emit_inline_tag_guard(
                 block, state_tracker_.value_at(state, instruction.sources()[1]),
@@ -732,8 +732,7 @@ namespace cl::jit
             if(has_immediate_rhs)
             {
                 return tagged(emit_constant(
-                    block,
-                    Value::from_smi(instruction.operands()[0].signed_value())));
+                    block, Value::from_smi(instruction.operands()[0].value)));
             }
             return TaggedValueRef(emit_inline_tag_guard(
                 block, state_tracker_.value_at(state, instruction.sources()[1]),

@@ -27,7 +27,7 @@ namespace cl
             return nullptr;
 
         const auto &caches = inline_cache_tables_->*table;
-        assert(operand->value < caches.size());
+        assert(operand->value >= 0 && size_t(operand->value) < caches.size());
         return &caches[operand->value];
     }
 
@@ -112,7 +112,7 @@ namespace cl
         int32_t operand(size_t idx) const
         {
             assert(idx < instruction.operands_.size());
-            return instruction.operands_[idx].signed_value();
+            return instruction.operands_[idx].value;
         }
 
         void source_accumulator()
@@ -817,7 +817,7 @@ namespace cl
         {
             BytecodeOperandKind kind = format.operands[idx];
             uint32_t operand_offset = pc_offset + format.operand_offset(idx);
-            uint32_t value;
+            int32_t value;
             if(kind == BytecodeOperandKind::Register)
             {
                 value = code_object.register_for_frame_offset(
@@ -825,8 +825,7 @@ namespace cl
             }
             else if(kind == BytecodeOperandKind::Smi8)
             {
-                value =
-                    uint32_t(int32_t(int8_t(code_object.code[operand_offset])));
+                value = int8_t(code_object.code[operand_offset]);
             }
             else if(kind == BytecodeOperandKind::SlotCountU16)
             {
@@ -835,12 +834,10 @@ namespace cl
             }
             else if(kind == BytecodeOperandKind::RelativeJumpI16)
             {
-                int32_t relative_offset =
-                    read_int16_le(&code_object.code[operand_offset]);
-                value = uint32_t(relative_offset);
+                value = read_int16_le(&code_object.code[operand_offset]);
                 assert(!instruction.jump_target_pc_offset_.has_value());
                 instruction.jump_target_pc_offset_ =
-                    uint32_t(int32_t(operand_offset + 2) + relative_offset);
+                    uint32_t(int32_t(operand_offset + 2) + value);
             }
             else
             {
@@ -853,24 +850,22 @@ namespace cl
         if(instruction.encoded_opcode_ >= Bytecode::Ldar0 &&
            instruction.encoded_opcode_ <= Bytecode::Ldar15)
         {
-            uint32_t fast_index = uint32_t(instruction.encoded_opcode_) -
-                                  uint32_t(Bytecode::Ldar0);
+            int32_t fast_index =
+                int32_t(instruction.encoded_opcode_) - int32_t(Bytecode::Ldar0);
             instruction.semantic_opcode_ = Bytecode::Ldar;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 uint32_t(code_object.register_for_frame_offset(
-                     -int32_t(fast_index) - 1))});
+                 code_object.register_for_frame_offset(-fast_index - 1)});
         }
         else if(instruction.encoded_opcode_ >= Bytecode::Star0 &&
                 instruction.encoded_opcode_ <= Bytecode::Star15)
         {
-            uint32_t fast_index = uint32_t(instruction.encoded_opcode_) -
-                                  uint32_t(Bytecode::Star0);
+            int32_t fast_index =
+                int32_t(instruction.encoded_opcode_) - int32_t(Bytecode::Star0);
             instruction.semantic_opcode_ = Bytecode::Star;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 uint32_t(code_object.register_for_frame_offset(
-                     -int32_t(fast_index) - 1))});
+                 code_object.register_for_frame_offset(-fast_index - 1)});
         }
 
         if(info.compound_role == BytecodeCompoundRole::MethodLoad)

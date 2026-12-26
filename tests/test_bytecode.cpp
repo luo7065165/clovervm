@@ -159,6 +159,22 @@ TEST(BytecodeFormat, compact_register_opcodes_remain_contiguous)
     EXPECT_EQ(int32_t(Bytecode::Ldar15) + 1, int32_t(Bytecode::Star0));
 }
 
+TEST(BytecodeInstruction, negative_smi_is_sign_extended)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<smi>"));
+    uint32_t pc = builder.emit_lda_smi(0, -128).value();
+    builder.emit_return(0).value();
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction instruction = decode_instruction(*code, pc);
+    ASSERT_EQ(1u, instruction.operands().size());
+    EXPECT_EQ(BytecodeOperandKind::Smi8, instruction.operands()[0].kind);
+    EXPECT_EQ(-128, instruction.operands()[0].value);
+}
+
 TEST(BytecodeInstruction, compact_register_forms_are_normalized)
 {
     test::VmTestContext context;
@@ -176,9 +192,9 @@ TEST(BytecodeInstruction, compact_register_forms_are_normalized)
     ASSERT_EQ(1, instruction.destinations().size());
     EXPECT_EQ(BytecodeValueLocationKind::StackSlot,
               instruction.destinations()[0].kind);
-    EXPECT_EQ(code_object->frame_offset_for_register(
-                  instruction.operands()[0].signed_value()),
-              instruction.destinations()[0].frame_offset);
+    EXPECT_EQ(
+        code_object->frame_offset_for_register(instruction.operands()[0].value),
+        instruction.destinations()[0].frame_offset);
     EXPECT_LT(instruction.destinations()[0].frame_offset, 0);
 }
 
@@ -226,7 +242,7 @@ TEST(BytecodeInstruction, range_loop_effects_are_uniform_and_rmw)
         find_instruction(*code_object, Bytecode::ForPrepRange1);
     ASSERT_EQ(2, prep.operands().size());
     EXPECT_EQ(BytecodeOperandKind::RelativeJumpI16, prep.operands()[1].kind);
-    EXPECT_EQ(10, prep.operands()[1].signed_value());
+    EXPECT_EQ(10, prep.operands()[1].value);
     ASSERT_TRUE(prep.jump_target_pc_offset().has_value());
     EXPECT_EQ(24, *prep.jump_target_pc_offset());
     ASSERT_EQ(2, prep.sources().size());
@@ -248,7 +264,7 @@ TEST(BytecodeInstruction, range_loop_effects_are_uniform_and_rmw)
     BytecodeInstruction backedge =
         find_instruction(*code_object, Bytecode::LoopJump);
     ASSERT_TRUE(backedge.jump_target_pc_offset().has_value());
-    EXPECT_LT(backedge.operands()[0].signed_value(), 0);
+    EXPECT_LT(backedge.operands()[0].value, 0);
     EXPECT_EQ(14, *backedge.jump_target_pc_offset());
 }
 
@@ -1122,7 +1138,7 @@ TEST(BytecodeInstruction, enter_patches_even_count_without_moving_body_or_jumps)
     EXPECT_EQ(3u, enter.next_pc_offset());
     ASSERT_EQ(1u, enter.operands().size());
     EXPECT_EQ(BytecodeOperandKind::SlotCountU16, enter.operands()[0].kind);
-    EXPECT_EQ(4u, enter.operands()[0].value);
+    EXPECT_EQ(4, enter.operands()[0].value);
     EXPECT_TRUE(enter.sources().empty());
     ASSERT_EQ(3u, enter.destinations().size());
     for(uint32_t i = 0; i < 3; ++i)
