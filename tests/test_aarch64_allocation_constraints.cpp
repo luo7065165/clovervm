@@ -424,6 +424,8 @@ namespace cl::jit
             builder.emplace_instruction<EorSMIInstruction>(entry, lhs, rhs);
         UnboxF64Instruction unbox =
             builder.emplace_instruction<UnboxF64Instruction>(entry, lhs);
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
         ConditionalBranchInstruction branch =
             builder.emplace_instruction<ConditionalBranchInstruction>(
                 entry, TaggedValueRef(condition), true_edge, false_edge);
@@ -449,6 +451,7 @@ namespace cl::jit
         EXPECT_EQ(nullptr, find_override(constraints, eor_instruction));
         EXPECT_EQ(nullptr, find_override(constraints, unbox));
 
+        EXPECT_EQ(nullptr, find_override(constraints, poll));
         EXPECT_EQ(nullptr, find_override(constraints, branch));
         EXPECT_NE(nullptr, find_override(constraints, true_return));
         EXPECT_NE(nullptr, find_override(constraints, false_return));

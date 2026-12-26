@@ -12,6 +12,7 @@ namespace cl::jit
     {
         PoolOutOfRange,
         StackOffsetOutOfRange,
+        UnsupportedInstruction,
         AllocationFailure,
         PublicationFailure,
     };

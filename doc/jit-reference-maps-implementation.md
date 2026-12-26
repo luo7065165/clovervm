@@ -169,9 +169,10 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 6d. Support polls in the AArch64 backend through Machine IR
 
-- [ ] Give polls no register or stack clobbers. Account for the slow path
+- [x] Give polls no register or stack clobbers. Account for the slow path
   in [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
-  Reject executable emission of unsupported mapped instructions in both builds.
+  Reject mapped instructions in the [emitter preflight](../src/jit/aarch64_cfg_emitter.cpp)
+  with `JitCodeError::UnsupportedInstruction` in both builds.
 
 ### 6e. Test control flow and relocation
 

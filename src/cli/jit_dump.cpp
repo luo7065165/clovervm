@@ -94,6 +94,8 @@ namespace
                             return "PoolOutOfRange";
                         case cl::jit::JitCodeError::StackOffsetOutOfRange:
                             return "StackOffsetOutOfRange";
+                        case cl::jit::JitCodeError::UnsupportedInstruction:
+                            return "UnsupportedInstruction";
                         case cl::jit::JitCodeError::AllocationFailure:
                             return "AllocationFailure";
                         case cl::jit::JitCodeError::PublicationFailure:

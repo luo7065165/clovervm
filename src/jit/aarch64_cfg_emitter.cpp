@@ -1120,6 +1120,11 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
+                if(instruction.has_reference_map())
+                {
+                    return Result<PublishedCode, JitCodeError>::error(
+                        JitCodeError::UnsupportedInstruction);
+                }
                 if(!stack_access_fits(instruction, assignments))
                 {
                     return Result<PublishedCode, JitCodeError>::error(

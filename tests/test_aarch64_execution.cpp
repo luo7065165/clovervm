@@ -802,6 +802,46 @@ def delete_equality():
         EXPECT_EQ(0xfc5f82a0u, instruction_at(instructions, 0));
     }
 
+    TEST(AArch64Execution, PreservesPollRootsAndLinkRegisterButRejectsEmission)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId id = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, id);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        insert_aarch64_link_register_preservation(session, *graph);
+        const AllocationConstraints constraints =
+            make_aarch64_allocation_constraints(*graph);
+        auto allocation =
+            regalloc::allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(4u, block->instructions().size());
+        EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
+                  block->instruction_at(0).kind());
+        Instruction poll = block->instruction_at(1);
+        ASSERT_EQ(InstructionKind::PollWithRefMap, poll.kind());
+        EXPECT_EQ(id, poll.reference_map_id());
+        EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
+                  block->instruction_at(2).kind());
+        EXPECT_EQ(InstructionKind::BareReturn, block->instruction_at(3).kind());
+        const auto roots = output.graph->reference_map(id);
+        ASSERT_EQ(1u, roots.size());
+        EXPECT_EQ(PhysicalLocation::reg(x0), roots.front());
+
+        CodeCache cache;
+        auto emission = emit_aarch64_from_cfg(*output.graph, output.assignments,
+                                              cache, no_side_exit_thunk());
+        ASSERT_FALSE(emission);
+        EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+    }
+
     TEST(AArch64Execution, LoadsConstF64BitsExactly)
     {
         test::VmTestContext context;
