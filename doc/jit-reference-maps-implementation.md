@@ -280,7 +280,7 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 9d. Test managed call boundaries
 
-- [ ] Test zero and eight arguments, two closures sharing code, argument
+- [x] Test zero and eight arguments, two closures sharing code, argument
   and result reuse of `x0`, recovery-only liveness and a surviving value
   reloaded after return. Reject executable managed calls.
 

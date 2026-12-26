@@ -3783,6 +3783,219 @@ def replace_equal():
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
     }
 
+    TEST(AArch64Execution, ManagedCallRegisterBoundariesAndEmission)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
+                        InstructionKind::ManagedClosureCallWithRefMap})
+            for(size_t arity: {0u, 8u})
+            {
+                SCOPED_TRACE(static_cast<unsigned>(kind));
+                SCOPED_TRACE(arity);
+                CompilationSession session{test::compiler_thread()};
+                auto builder = GraphBuilder::core(session);
+                Block *entry = builder.emplace_block();
+                TaggedValueRef input(
+                    builder.emplace_parameter<ParameterInstruction>(entry));
+                std::vector<TaggedValueRef> args(arity, input);
+                const bool has_closure =
+                    kind == InstructionKind::ManagedClosureCallWithRefMap;
+                const Instruction call = [&]() -> Instruction {
+                    if(has_closure)
+                    {
+                        TaggedValueRef closure(
+                            builder.emplace_parameter<ParameterInstruction>(
+                                entry));
+                        return builder
+                            .emplace_instruction<ManagedClosureCallInstruction>(
+                                entry, closure, args, target.get(),
+                                BytecodePCOffset{7});
+                    }
+                    return builder.emplace_instruction<ManagedCallInstruction>(
+                        entry, args, target.get(), BytecodePCOffset{7});
+                }();
+                builder.emplace_instruction<BareReturnInstruction>(
+                    entry, TaggedValueRef(call));
+                auto *graph = builder.finalize();
+                ASSERT_TRUE(optimize_core_ir(session, *graph));
+                auto allocation =
+                    lower_to_aarch64_machine_ir(session, *graph, {});
+                ASSERT_TRUE(allocation);
+                const auto &output = allocation.value();
+                const auto &machine = *output.graph;
+                const auto instructions =
+                    machine.normal_entry_block()->instructions();
+                auto found =
+                    std::ranges::find(instructions, kind, &Instruction::kind);
+                ASSERT_NE(instructions.end(), found);
+                const Instruction mapped = *found;
+                const uint32_t first = has_closure ? 1 : 0;
+                ASSERT_EQ(first + arity, mapped.operand_count());
+                if(has_closure)
+                    EXPECT_EQ(PhysicalLocation::reg({RegisterClass::GPR, 20}),
+                              output.assignments.input(mapped, 0));
+                for(uint32_t i = 0; i < arity; ++i)
+                    EXPECT_EQ(PhysicalLocation::reg({RegisterClass::GPR,
+                                                     static_cast<uint8_t>(i)}),
+                              output.assignments.input(mapped, first + i));
+                EXPECT_EQ(PhysicalLocation::reg(x0),
+                          output.assignments.result(mapped.id()));
+                // The argument copies die Early and the result begins Late.
+                EXPECT_TRUE(
+                    machine.reference_map(mapped.reference_map_id()).empty());
+
+                CodeCache cache;
+                auto emission = emit_aarch64_from_cfg(
+                    machine, output.assignments, cache, no_side_exit_thunk());
+                ASSERT_FALSE(emission);
+                EXPECT_EQ(JitCodeError::UnsupportedInstruction,
+                          emission.error());
+            }
+    }
+
+    TEST(AArch64Execution, ManagedCallsSharingCodeKeepDistinctClosures)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::span<const TaggedValueRef> args;
+        builder.emplace_instruction<ManagedClosureCallInstruction>(
+            entry, TaggedValueRef(a), args, target.get(), BytecodePCOffset{7});
+        auto result =
+            builder.emplace_instruction<ManagedClosureCallInstruction>(
+                entry, TaggedValueRef(b), args, target.get(),
+                BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(result));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        std::vector<ManagedClosureCallWithRefMapInstruction> calls;
+        for(Instruction instruction:
+            machine.normal_entry_block()->instructions())
+        {
+            if(instruction.kind() ==
+               InstructionKind::ManagedClosureCallWithRefMap)
+                calls.push_back(
+                    instruction.as<ManagedClosureCallWithRefMapInstruction>());
+        }
+        ASSERT_EQ(2u, calls.size());
+        for(auto call: calls)
+        {
+            EXPECT_EQ(target.get(), call.compiled_target());
+            EXPECT_EQ(
+                PhysicalLocation::reg({RegisterClass::GPR, 20}),
+                output.assignments.input(call, call.closure_operand_index));
+        }
+        EXPECT_EQ(a.id(), calls[0].closure().instruction_id());
+        EXPECT_EQ(b.id(), calls[1].closure().instruction_id());
+        EXPECT_NE(calls[0].reference_map_id(), calls[1].reference_map_id());
+        // Only the second closure survives the first call.
+        const auto roots = machine.reference_map(calls[0].reference_map_id());
+        ASSERT_EQ(1u, roots.size());
+        ASSERT_TRUE(roots.front().is_stack());
+        EXPECT_EQ(StackLocationKind::SpillSlot, roots.front().stack().kind());
+        EXPECT_TRUE(machine.reference_map(calls[1].reference_map_id()).empty());
+    }
+
+    TEST(AArch64Execution, ManagedCallReloadsTheMappedSpill)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef value(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        std::array args{value};
+        builder.emplace_instruction<ManagedCallInstruction>(
+            entry, args, target.get(), BytecodePCOffset{7});
+        builder.emplace_instruction<BareReturnInstruction>(entry, value);
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &machine = *allocation.value().graph;
+        const auto instructions = machine.normal_entry_block()->instructions();
+        auto call = std::ranges::find(instructions,
+                                      InstructionKind::ManagedCallWithRefMap,
+                                      &Instruction::kind);
+        ASSERT_NE(instructions.end(), call);
+        const auto roots = machine.reference_map((*call).reference_map_id());
+        ASSERT_EQ(1u, roots.size());
+        ASSERT_TRUE(roots.front().is_stack());
+        const StackLocation spill = roots.front().stack();
+        EXPECT_EQ(StackLocationKind::SpillSlot, spill.kind());
+        auto store = std::ranges::find(instructions.begin(), call,
+                                       InstructionKind::RegisterStoreStack,
+                                       &Instruction::kind);
+        ASSERT_NE(call, store);
+        auto save = (*store).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(x0, save.source());
+        EXPECT_EQ(spill, save.destination());
+        auto load = std::ranges::find(call, instructions.end(),
+                                      InstructionKind::RegisterLoadStack,
+                                      &Instruction::kind);
+        ASSERT_NE(instructions.end(), load);
+        auto reload = (*load).as<RegisterLoadStackInstruction>();
+        EXPECT_EQ(spill, reload.source());
+        EXPECT_EQ(x0, reload.destination());
+    }
+
+    TEST(AArch64Execution, ManagedCallKeepsRecoveryOnlyRoot)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{7});
+        std::array captured{ProgramValueRef(value)};
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, captured, BytecodePCOffset{13});
+        auto guard = builder.emplace_instruction<InlineTagGuardInstruction>(
+            entry, TaggedValueRef(call), SnapshotRef(snapshot),
+            TaggedValueClass::smi());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(guard));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        const auto instructions = machine.normal_entry_block()->instructions();
+        auto mapped = std::ranges::find(instructions,
+                                        InstructionKind::ManagedCallWithRefMap,
+                                        &Instruction::kind);
+        ASSERT_NE(instructions.end(), mapped);
+        const auto roots = machine.reference_map((*mapped).reference_map_id());
+        ASSERT_EQ(1u, roots.size());
+        ASSERT_TRUE(roots.front().is_stack());
+        auto found = std::ranges::find(
+            instructions, InstructionKind::InlineTagGuardWithSideExit,
+            &Instruction::kind);
+        ASSERT_NE(instructions.end(), found);
+        auto lowered = (*found).as<InlineTagGuardWithSideExitInstruction>();
+        ASSERT_EQ(1u, lowered.side_exit_arguments().size());
+        EXPECT_EQ(value.id(),
+                  lowered.side_exit_arguments()[0].instruction_id());
+        EXPECT_EQ(roots.front(),
+                  output.assignments.input(
+                      lowered, lowered.side_exit_arguments_operand_index));
+    }
+
     TEST(AArch64Execution, RejectsManagedCallsWithNineOrdinaryArguments)
     {
         StackHeapRoot<JitCodeObject> target =
