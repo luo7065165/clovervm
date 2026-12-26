@@ -62,9 +62,12 @@ within each stack area. Only the allocator creates [spill slots](#spill-slot-fra
 The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 - `allocate_registers` returns `RegisterAllocation`. It owns the occurrence
-  map and transfer schedule keyed by original graph IDs, and reports the
-  spill extent in `Value` slots. The internal bundles and slices die here.
-- `allocate_and_materialize` consumes that schedule and returns
+  map, transfer schedule and [reference maps](jit-reference-maps.md#representation-and-ownership)
+  indexed by original graph IDs. It reports the spill extent in `Value`
+  slots. The internal bundles and slices die here.
+- `allocate_and_materialize` moves the reference maps into the Machine
+  graph, preserving unused indices and leaving MachineSSA unchanged.
+  It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
   session owns the rebuilt graph. The result keeps the spill extent and
   `EffectiveAssignments`, which owns the occurrence map and the ID overlay

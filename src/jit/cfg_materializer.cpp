@@ -50,8 +50,10 @@ namespace cl::jit::materializer_detail
 
     MaterializedBlockBuilder::MaterializedBlockBuilder(
         CompilationSession &session, const ControlFlowGraph &source,
-        MaterializationScratch scratch)
-        : builder_(GraphBuilder::machine(session, {})), scratch_(scratch)
+        MaterializationScratch scratch,
+        std::vector<ReferenceMap> reference_maps)
+        : builder_(GraphBuilder::machine(session, std::move(reference_maps))),
+          scratch_(scratch)
     {
         assert(source.is_published() &&
                source.ir_level() == IRLevel::MachineSSA);

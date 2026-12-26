@@ -4,9 +4,14 @@
 #include "jit/graph_builder.h"
 #include "jit/materializer_resolver.h"
 #include "jit/physical_register.h"
+#include "jit/reference_map.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
+
+#include <cassert>
+#include <utility>
+#include <vector>
 
 namespace cl::jit
 {
@@ -42,7 +47,8 @@ namespace cl::jit
         public:
             MaterializedBlockBuilder(CompilationSession &session,
                                      const ControlFlowGraph &source,
-                                     MaterializationScratch scratch);
+                                     MaterializationScratch scratch,
+                                     std::vector<ReferenceMap> reference_maps);
 
             template <TransferSchedule Schedule>
             void materialize_block(const Block &original,
@@ -162,14 +168,17 @@ namespace cl::jit
     }  // namespace materializer_detail
 
     // Both graphs live in the same session. The schedule is queried only
-    // with identities from the published MachineSSA graph.
+    // with identities from the published MachineSSA graph. The completed
+    // map array retains all source indices, including unused entries.
     template <TransferSchedule Schedule>
     MaterializedCFG
     materialize_cfg(CompilationSession &session, const ControlFlowGraph &source,
-                    const Schedule &schedule, MaterializationScratch scratch)
+                    const Schedule &schedule, MaterializationScratch scratch,
+                    std::vector<ReferenceMap> reference_maps)
     {
-        materializer_detail::MaterializedBlockBuilder output(session, source,
-                                                             scratch);
+        assert(reference_maps.size() == source.reference_map_count());
+        materializer_detail::MaterializedBlockBuilder output(
+            session, source, scratch, std::move(reference_maps));
         for(const Block *block: source.blocks())
         {
             output.materialize_block(*block, schedule);

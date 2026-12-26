@@ -59,6 +59,40 @@ namespace cl::jit
 
     }  // namespace
 
+    TEST(JitAllocationDriver, PreservesUnusedReferenceMapIds)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const auto first = builder.emplace_reference_map();
+        const auto second = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const ControlFlowGraph *source = builder.finalize();
+        const AllocationConstraints constraints(regalloc::test::target, {});
+
+        const auto allocated =
+            regalloc::allocate_registers(*source, constraints);
+        ASSERT_TRUE(allocated);
+        const auto &maps = allocated.value().reference_maps;
+        ASSERT_EQ(2u, maps.size());
+        EXPECT_TRUE(maps[first.value()].locations.empty());
+        EXPECT_TRUE(maps[second.value()].locations.empty());
+
+        const auto result =
+            regalloc::allocate_and_materialize(session, *source, constraints);
+        ASSERT_TRUE(result);
+        const ControlFlowGraph *machine = result.value().graph;
+        ASSERT_EQ(2u, machine->reference_map_count());
+        ASSERT_EQ(2u, source->reference_map_count());
+        for(ReferenceMapId id: {first, second})
+        {
+            EXPECT_TRUE(machine->reference_map(id).empty());
+            EXPECT_TRUE(source->reference_map(id).empty());
+        }
+    }
+
     TEST(JitAllocationDriver, LoadsBothPointerArgumentsBeforeReturn)
     {
         CompilationSession session{test::compiler_thread()};

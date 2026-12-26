@@ -117,7 +117,7 @@ namespace cl::jit::differential
         CompilationSession session(thread);
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      fixture.scratch);
+                                      fixture.scratch, {});
         return serialize_result(fixture, input, output);
     }
 }  // namespace cl::jit::differential

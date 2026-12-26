@@ -124,11 +124,12 @@ ABI. Step 3 can land any time after step 2 and before step 10.
   across rewrites. Never recycle holes.
 - [x] Test staged allocation during lowering and MachineSSA rewrites,
   unused indices, no-op rewrites and ID capacity.
-- [ ] Pass the source map count to publication. Move the completed array
+- [x] Pass the source map count to publication. Move the completed array
   through [`RegisterAllocation`](../src/jit/regalloc/allocator.h) into the
   Machine graph before `GraphBuilder::finalize()`. Keep MachineSSA unchanged.
-- [ ] Exercise transport with unused indices and empty maps. Step 6
-  supplies the first real owners.
+- [x] Exercise transport with unused indices and empty maps. Check that
+  materialization preserves populated synthetic maps on either side of
+  an unused index. Step 6 supplies the first real owners.
 
 ## 6. Support polls in MachineSSA and Machine
 

@@ -6,8 +6,10 @@
 #include <absl/container/flat_hash_map.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -102,6 +104,43 @@ namespace cl::jit
         }
     }  // namespace
 
+    TEST(JitCfgMaterializer, TransfersCompletedMapsWithoutChangingMachineSSA)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const auto first = builder.emplace_reference_map();
+        const auto unused = builder.emplace_reference_map();
+        const auto last = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const ControlFlowGraph *source = builder.finalize();
+
+        const std::array first_roots{
+            PhysicalLocation::reg(x(1)),
+            PhysicalLocation::stack(
+                {StackLocationKind::OutgoingCallArgument, 0})};
+        const std::array last_roots{
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8})};
+        std::vector<ReferenceMap> maps(source->reference_map_count());
+        maps[first.value()].locations.assign(first_roots.begin(),
+                                             first_roots.end());
+        maps[last.value()].locations.assign(last_roots.begin(),
+                                            last_roots.end());
+        const auto output = materialize_cfg(session, *source, Schedule{},
+                                            scratch, std::move(maps));
+        ASSERT_EQ(3u, output.graph->reference_map_count());
+        EXPECT_TRUE(std::ranges::equal(first_roots,
+                                       output.graph->reference_map(first)));
+        EXPECT_TRUE(output.graph->reference_map(unused).empty());
+        EXPECT_TRUE(
+            std::ranges::equal(last_roots, output.graph->reference_map(last)));
+        ASSERT_EQ(3u, source->reference_map_count());
+        for(ReferenceMapId id: {first, unused, last})
+            EXPECT_TRUE(source->reference_map(id).empty());
+    }
+
     TEST(JitCfgMaterializer, EmptyScheduleRebuildsEntriesAndReusesSideExit)
     {
         test::VmTestContext context;
@@ -135,7 +174,7 @@ namespace cl::jit
         auto *original = builder.finalize();
 
         auto [graph, overlay] =
-            materialize_cfg(session, *original, Schedule{}, scratch);
+            materialize_cfg(session, *original, Schedule{}, scratch, {});
         EXPECT_NE(original, graph);
         EXPECT_TRUE(graph->is_published());
         EXPECT_EQ(IRLevel::Machine, graph->ir_level());
@@ -184,7 +223,7 @@ namespace cl::jit
         schedule.entries[entry->id()] = {reload, reload};
         schedule.instructions[ret.id()] = {copy, store};
         MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch, {});
 
         EXPECT_EQ((std::vector<BlockId>{entry->id()}), schedule.entry_queries);
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
@@ -226,7 +265,7 @@ namespace cl::jit
         schedule.instructions[value.id()] = {gpr};
         schedule.instructions[ret.id()] = {last};
         auto [graph, overlay] =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch, {});
         auto *block = graph->normal_entry_block();
         EXPECT_EQ(entry->instruction_ids(), schedule.before_queries);
         ASSERT_EQ(10u, block->instruction_ids().size());
@@ -290,7 +329,7 @@ namespace cl::jit
         schedule.edges[no->id()] = {other};
         schedule.edges[back->id()] = {repeat};
         auto [graph, overlay] =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch, {});
         const std::vector<BlockId> sources{entry->id(), loop->id()};
         EXPECT_EQ(sources, schedule.entry_queries);
         EXPECT_EQ(sources, schedule.exit_queries);
@@ -348,7 +387,8 @@ namespace cl::jit
         Schedule cancelled;
         cancelled.exits[loop->id()] = {swap};
         cancelled.edges[back->id()] = {swap};
-        auto direct = materialize_cfg(session, *original, cancelled, scratch);
+        auto direct =
+            materialize_cfg(session, *original, cancelled, scratch, {});
         ASSERT_EQ(2u, direct.graph->blocks().size());
         auto *new_loop = direct.graph->blocks()[1];
         EXPECT_NE(loop, new_loop);
@@ -364,7 +404,8 @@ namespace cl::jit
         // cancels it. The other arm still has to execute the swap.
         cancelled.exits[entry->id()] = {swap};
         cancelled.edges[yes->id()] = {swap};
-        auto partial = materialize_cfg(session, *original, cancelled, scratch);
+        auto partial =
+            materialize_cfg(session, *original, cancelled, scratch, {});
         const auto &routed = partial.graph->blocks();
         ASSERT_EQ(3u, routed.size());
         auto split =
@@ -402,7 +443,7 @@ namespace cl::jit
         mixed.exits[entry->id()] = {exit};
         mixed.edges[edge->id()] = {repeat, taken};
         MaterializedCFG output =
-            materialize_cfg(session, *original, mixed, scratch);
+            materialize_cfg(session, *original, mixed, scratch, {});
         const auto &result = output.graph->blocks();
         ASSERT_EQ(3u, result.size());
         ASSERT_EQ(2u, result[0]->instruction_ids().size());
@@ -443,7 +484,7 @@ namespace cl::jit
         schedule.entries[entry->id()] = {incoming};
         schedule.instructions[value.id()] = {before};
         const MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch, {});
         const CfgVerificationResult verified = verify_cfg(*output.graph);
         ASSERT_TRUE(verified.valid) << verified.message;
         EXPECT_EQ(IRLevel::Machine, output.graph->ir_level());
@@ -493,7 +534,7 @@ namespace cl::jit
         schedule.exits[entry->id()] = {swap};
         schedule.edges[yes->id()] = {undo};
         const MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch, {});
         const CfgVerificationResult verified = verify_cfg(*output.graph);
         ASSERT_TRUE(verified.valid) << verified.message;
         const auto &blocks = output.graph->blocks();
@@ -541,14 +582,14 @@ namespace cl::jit
         Schedule schedule;
         schedule.instructions[ret.id()] = {store};
         EXPECT_DEATH(
-            (void)materialize_cfg(session, *original, schedule, scratch),
+            (void)materialize_cfg(session, *original, schedule, scratch, {}),
             "allocator-generated store into the frame header");
 
         // Copying the loaded value back composes to an identity on the header.
         const ParallelTransfer load{{AllocationType::GPR64Tagged, header, reg}};
         schedule.instructions[ret.id()] = {load, store};
         const MaterializedCFG output =
-            materialize_cfg(session, *original, schedule, scratch);
+            materialize_cfg(session, *original, schedule, scratch, {});
         const Block *block = output.graph->normal_entry_block();
         ASSERT_EQ(2u, block->instructions().size());
         expect_load(block->instruction_at(0), x(0), header.stack());
@@ -598,7 +639,7 @@ namespace cl::jit
             schedule.edges[second->id()] = {
                 input == Input::CallerCode ? identity : overwrite};
             const MaterializedCFG output =
-                materialize_cfg(session, *original, schedule, scratch);
+                materialize_cfg(session, *original, schedule, scratch, {});
             ASSERT_EQ(2u, output.graph->blocks().size());
             const CfgVerificationResult verified = verify_cfg(*output.graph);
             EXPECT_TRUE(verified.valid) << verified.message;
@@ -627,9 +668,9 @@ namespace cl::jit
                  PhysicalLocation::reg({register_class(type), 1})}};
             Schedule schedule;
             schedule.entries[entry->id()] = {phase};
-            EXPECT_DEATH(
-                (void)materialize_cfg(session, *original, schedule, scratch),
-                "unsupported Machine copy width");
+            EXPECT_DEATH((void)materialize_cfg(session, *original, schedule,
+                                               scratch, {}),
+                         "unsupported Machine copy width");
         }
     }
 
@@ -651,9 +692,9 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         auto reject = [&](const Schedule &schedule) {
-            EXPECT_DEATH(
-                (void)materialize_cfg(session, *original, schedule, scratch),
-                "unsupported Machine copy width");
+            EXPECT_DEATH((void)materialize_cfg(session, *original, schedule,
+                                               scratch, {}),
+                         "unsupported Machine copy width");
         };
         for(AllocationType type:
             {AllocationType::GPR32Raw, AllocationType::SIMD128})

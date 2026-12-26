@@ -281,8 +281,9 @@ namespace cl::jit::regalloc
         const auto result = regalloc::allocate_registers(
             graph, AllocationConstraints(test::target, {}));
         ASSERT_TRUE(result);
-        const auto &[occurrence_assignments, transfer_schedule, spill_extent] =
-            result.value();
+        const auto &[occurrence_assignments, transfer_schedule, reference_maps,
+                     spill_extent] = result.value();
+        EXPECT_TRUE(reference_maps.empty());
         EXPECT_EQ(2u, occurrence_assignments.size());
         const auto location =
             occurrence_assignments.at(Anchor::result(value.id()));
@@ -1037,7 +1038,8 @@ namespace cl::jit::regalloc
                 regalloc::allocate_registers(graph, constraints);
             ASSERT_TRUE(result);
             const auto &[occurrence_assignments, transfer_schedule,
-                         spill_extent] = result.value();
+                         reference_maps, spill_extent] = result.value();
+            EXPECT_TRUE(reference_maps.empty());
             EXPECT_EQ(1u, spill_extent);
             const auto stores = transfer_schedule.before(call.id());
             const auto loads = transfer_schedule.before(ret.id());

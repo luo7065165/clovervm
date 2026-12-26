@@ -45,11 +45,13 @@ namespace cl::jit::regalloc
         AssignedProblem assigned_problem =
             CL_TRY(assign_registers(graph, constraints));
         RegisterAllocationPlan plan =
-            publish(assigned_problem.problem, assigned_problem.state, {}, 0);
+            publish(assigned_problem.problem, assigned_problem.state, {},
+                    graph.reference_map_count());
         return Result<RegisterAllocation, RegisterAllocationError>::ok(
             {std::move(plan.occurrence_assignments),
              RegisterTransferSchedule::attach_transfers(
                  graph, std::move(plan.transfer_plan)),
+             std::move(plan.reference_maps),
              assigned_problem.managed_frame_spill_extent()});
     }
 
@@ -62,7 +64,8 @@ namespace cl::jit::regalloc
             CL_TRY(regalloc::allocate_registers(graph, constraints));
         auto [materialized, overlay] =
             materialize_cfg(session, graph, published.transfer_schedule,
-                            constraints.target().materialization_scratch());
+                            constraints.target().materialization_scratch(),
+                            std::move(published.reference_maps));
         return Result<RegisterAllocatedCFG, RegisterAllocationError>::ok(
             {materialized,
              {std::move(published.occurrence_assignments), std::move(overlay)},

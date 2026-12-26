@@ -2,12 +2,14 @@
 #define CL_JIT_REGALLOC_ALLOCATOR_H
 
 #include "jit/emission_assignments.h"
+#include "jit/reference_map.h"
 #include "jit/regalloc/publication.h"
 #include "jit/register_allocation_error.h"
 #include "jit/register_transfer_schedule.h"
 #include "util/result.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace cl::jit
 {
@@ -16,11 +18,12 @@ namespace cl::jit
 
 namespace cl::jit::regalloc
 {
-    // Owns both tables. All IDs refer to the original MachineSSA graph.
+    // Owns its tables. All IDs refer to the original MachineSSA graph.
     struct RegisterAllocation
     {
         OccurrenceAssignments occurrence_assignments;
         RegisterTransferSchedule transfer_schedule;
+        std::vector<ReferenceMap> reference_maps;
         uint32_t managed_frame_spill_extent;  // Value slots below FP, including
                                               // padding.
     };

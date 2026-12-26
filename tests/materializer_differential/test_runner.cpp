@@ -94,7 +94,7 @@ namespace cl::jit::differential
                   terminal.return_value().instruction_id());
 
         auto [graph, overlay] = materialize_cfg(
-            session, *input.graph, input.schedule, fixture.scratch);
+            session, *input.graph, input.schedule, fixture.scratch, {});
         ASSERT_TRUE(graph->is_published());
         EXPECT_EQ(IRLevel::Machine, graph->ir_level());
         auto blocks = graph->blocks();
@@ -158,7 +158,7 @@ namespace cl::jit::differential
                         input.schedule.edge(back->id()));
 
         auto [graph, overlay] = materialize_cfg(
-            session, *input.graph, input.schedule, fixture.scratch);
+            session, *input.graph, input.schedule, fixture.scratch, {});
         ASSERT_EQ(2u, graph->blocks().size());
         auto *rebuilt = graph->blocks()[1];
         ASSERT_EQ(3u, rebuilt->instruction_ids().size());
@@ -226,7 +226,7 @@ namespace cl::jit::differential
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      fixture.scratch);
+                                      fixture.scratch, {});
         auto blocks =
             Json::parse(serialize_result(fixture, input, output)).at("blocks");
         ASSERT_EQ(3u, blocks.size());
@@ -322,7 +322,7 @@ namespace cl::jit::differential
         CompilationSession session{test::compiler_thread()};
         const FixtureInput input = build_input(session, actual);
         const MaterializedCFG output = materialize_cfg(
-            session, *input.graph, input.schedule, actual.scratch);
+            session, *input.graph, input.schedule, actual.scratch, {});
         // Both helpers still swap the same slots, but each uses the wrong
         // class.
         expect_rejection(expected, input, output,
@@ -342,7 +342,7 @@ namespace cl::jit::differential
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, actual);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      actual.scratch);
+                                      actual.scratch, {});
         auto blocks =
             Json::parse(serialize_result(expected, input, output)).at("blocks");
         ASSERT_EQ(2u, blocks.size());
@@ -385,7 +385,7 @@ namespace cl::jit::differential
         CompilationSession session{test::compiler_thread()};
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      fixture.scratch);
+                                      fixture.scratch, {});
         output.overlay = {};
         expect_rejection(fixture, input, output, "incorrect branch overlay");
 
@@ -405,7 +405,7 @@ namespace cl::jit::differential
 
         auto other = build_input(session, fixture);
         auto wrong = materialize_cfg(session, *other.graph, other.schedule,
-                                     fixture.scratch);
+                                     fixture.scratch, {});
         expect_rejection(fixture, input, wrong, "incorrect block parameters");
     }
 }  // namespace cl::jit::differential

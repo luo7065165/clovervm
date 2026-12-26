@@ -1179,7 +1179,7 @@ def delete_equality():
         const auto platform = make_aarch64_allocation_constraints(*graph);
         auto [machine, overlay] =
             materialize_cfg(session, *graph, schedule,
-                            platform.target().materialization_scratch());
+                            platform.target().materialization_scratch(), {});
         using A = regalloc::OccurrenceAnchor;
         EffectiveAssignments locations({{A::operand(branch.id(), 0), r0},
                                         {A::operand(both.id(), 0), r0},
