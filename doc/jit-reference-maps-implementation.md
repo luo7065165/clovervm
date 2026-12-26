@@ -153,9 +153,11 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 - [ ] Give polls no register or stack clobbers. Account for the slow path
   in [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
   Reject executable emission of unsupported mapped instructions in both builds.
-- [ ] Extend the [CFG verifier](../src/jit/cfg_verifier.cpp) to check effect
+- [x] Extend the [CFG verifier](../src/jit/cfg_verifier.cpp) to check effect
   and ID agreement, unique in-range owners, empty MachineSSA maps and
-  legal, distinct Machine locations. Print Machine roots alongside the ID.
+  legal, distinct Machine locations. Reject safepoints in side-exit regions.
+  Print Machine roots alongside the ID and ignore unused Machine maps,
+  including populated entries.
 - [ ] Build MachineSSA directly. Clone, remove and reorder polls. Check a
   surviving empty map, an invalid ID with zero roots and a graph with all
   polls removed. Simulate relocation through a register swap, a join,

@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -87,6 +89,66 @@ namespace cl::jit
             }
             assert(false);
             return 0;
+        }
+
+        bool valid_root_location(PhysicalLocation location,
+                                 InstructionKind owner)
+        {
+            const bool poll = owner == InstructionKind::PollWithRefMap;
+            if(location.is_register())
+                return poll &&
+                       location.reg().register_class() == RegisterClass::GPR;
+
+            switch(location.stack().kind())
+            {
+                case StackLocationKind::IncomingParameter:
+                case StackLocationKind::SpillSlot:
+                    return true;
+                case StackLocationKind::OutgoingCallArgument:
+                    return poll;
+                case StackLocationKind::FrameHeader:
+                    return false;
+            }
+            return false;
+        }
+
+        CfgVerificationResult
+        verify_reference_map(const ControlFlowGraph &graph,
+                             Instruction instruction, std::vector<bool> &owned)
+        {
+            const bool mapped = instruction.has_reference_map();
+            if(instruction.may_enter_safepoint() != mapped)
+                return invalid(instruction_name(instruction) +
+                               " has inconsistent safepoint effect and "
+                               "reference map ownership");
+            if(!mapped)
+                return {true, {}};
+
+            const ReferenceMapId id = instruction.reference_map_id();
+            if(id.value() >= owned.size())
+                return invalid(instruction_name(instruction) +
+                               " has an out-of-range reference map ID");
+            if(owned[id.value()])
+                return invalid("reference map rm" + std::to_string(id.value()) +
+                               " has multiple owners");
+            owned[id.value()] = true;
+
+            if(graph.ir_level() == IRLevel::Machine)
+            {
+                absl::flat_hash_set<PhysicalLocation> seen;
+                for(PhysicalLocation location: graph.reference_map(id))
+                {
+                    if(!valid_root_location(location, instruction.kind()))
+                        return invalid(
+                            instruction_name(instruction) +
+                            " has an illegal reference map location");
+                    if(!seen.insert(location).second)
+                        return invalid(
+                            instruction_name(instruction) +
+                            " has a duplicate reference map location");
+                }
+            }
+            return {true, {}};
         }
 
         CfgVerificationResult verify_region_owner_binding(
@@ -196,6 +258,9 @@ namespace cl::jit
                                    " is not legal in " +
                                    ir_level_name(region_level) + " IR");
                 }
+                if(instruction.may_enter_safepoint())
+                    return invalid(instruction_name(instruction) +
+                                   " may enter a safepoint in " + region_name);
                 if(graph_instructions.contains(id))
                 {
                     return invalid(instruction_name(instruction) + " in " +
@@ -334,6 +399,20 @@ namespace cl::jit
             }
         }
 
+        const bool machine_level = graph.ir_level() == IRLevel::MachineSSA ||
+                                   graph.ir_level() == IRLevel::Machine;
+        if(!machine_level && graph.reference_map_count() != 0)
+            return invalid("reference maps require MachineSSA or Machine IR");
+        if(graph.ir_level() == IRLevel::MachineSSA)
+        {
+            for(size_t i = 0; i < graph.reference_map_count(); ++i)
+                if(!graph
+                        .reference_map(ReferenceMapId(static_cast<uint32_t>(i)))
+                        .empty())
+                    return invalid("MachineSSA reference maps must be empty");
+        }
+
+        std::vector<bool> owned_maps(graph.reference_map_count());
         absl::flat_hash_set<InstructionId> instruction_set;
         absl::flat_hash_set<SideExitRegionId> referenced_side_exit_regions;
         std::vector<SideExitRegionId> side_exit_region_order;
@@ -402,6 +481,13 @@ namespace cl::jit
                     return invalid(instruction_name(instruction) +
                                    " belongs to more than one instruction "
                                    "position");
+                }
+                if(machine_level)
+                {
+                    CfgVerificationResult verification =
+                        verify_reference_map(graph, instruction, owned_maps);
+                    if(!verification.valid)
+                        return verification;
                 }
                 switch(CL_JIT_INSTRUCTION_MATCH(instruction))
                 {

@@ -84,7 +84,7 @@ namespace cl::jit
             explicit IRPrintState(
                 const ControlFlowGraph &graph,
                 const EffectiveAssignments *assignments = nullptr)
-                : assignments_(assignments)
+                : graph_(graph), assignments_(assignments)
             {
                 assert(graph.is_published());
                 for(size_t index = 0; index < graph.blocks().size(); ++index)
@@ -102,6 +102,8 @@ namespace cl::jit
                     }
                 }
             }
+
+            const ControlFlowGraph &graph() const { return graph_; }
 
             size_t block_id(const Block *block) const
             {
@@ -173,6 +175,7 @@ namespace cl::jit
                 return position->second;
             }
 
+            const ControlFlowGraph &graph_;
             const EffectiveAssignments *assignments_;
             std::unordered_map<const Block *, size_t> blocks_;
             std::unordered_map<uint32_t, size_t> results_;
@@ -352,6 +355,18 @@ namespace cl::jit
             {
                 attribute_separator(name);
                 format("rm{}", id.value());
+                if(state_.graph().ir_level() != IRLevel::Machine)
+                    return;
+
+                const auto roots = state_.graph().reference_map(id);
+                write(" [");
+                for(size_t i = 0; i < roots.size(); ++i)
+                {
+                    if(i != 0)
+                        write(", ");
+                    write(format_physical_location(roots[i]));
+                }
+                write("]");
             }
 
             void attribute_SideExitRegionId(std::string_view name,

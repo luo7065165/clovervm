@@ -206,6 +206,82 @@ namespace cl::jit
         EXPECT_TRUE(builder.finalize()->is_published());
     }
 
+    TEST(JitCfgVerifier, RejectsPollWithOutOfRangeMapEvenWithoutRoots)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_reference_map();
+        builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(1));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        expect_invalid_with(builder, "out-of-range reference map ID");
+    }
+
+    TEST(JitCfgVerifier, RejectsTwoPollsSharingAnEmptyMapAcrossBlocks)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder =
+            GraphBuilder::machine(session, std::vector<ReferenceMap>(1));
+        Block *entry = builder.emplace_block();
+        Block *handler = builder.emplace_block();
+        builder.register_exception_entry_block(handler);
+        for(Block *block: {entry, handler})
+        {
+            auto value = builder.emplace_parameter<ParameterInstruction>(block);
+            builder.emplace_instruction<PollWithRefMapInstruction>(
+                block, ReferenceMapId(0));
+            builder.emplace_instruction<BareReturnInstruction>(
+                block, TaggedValueRef(value));
+        }
+        expect_invalid_with(builder, "reference map rm0 has multiple owners");
+    }
+
+    TEST(JitCfgVerifier, RejectsIllegalAndDuplicatePollRoots)
+    {
+        CompilationSession session{test::compiler_thread()};
+        const auto check = [&](std::vector<PhysicalLocation> roots,
+                               const char *message) {
+            auto builder = GraphBuilder::machine(
+                session, {ReferenceMap{std::move(roots)}});
+            Block *entry = builder.emplace_block();
+            auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+            builder.emplace_instruction<PollWithRefMapInstruction>(
+                entry, ReferenceMapId(0));
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(value));
+            expect_invalid_with(builder, message);
+        };
+        const auto gpr = PhysicalLocation::reg({RegisterClass::GPR, 1});
+        const auto spill =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        check({gpr, spill, gpr}, "duplicate reference map location");
+        check({spill, spill}, "duplicate reference map location");
+        check({PhysicalLocation::reg({RegisterClass::SIMD, 1})},
+              "illegal reference map location");
+        check({PhysicalLocation::stack({StackLocationKind::FrameHeader, 16})},
+              "illegal reference map location");
+    }
+
+    TEST(JitCfgVerifier, RejectsSafepointsInsideSideExitRegions)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto poll = builder.make_instruction<PollWithRefMapInstruction>(
+            builder.emplace_reference_map());
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            std::span<const ProgramValueRef>{}, BytecodePCOffset{0});
+        std::array body{poll.id(), exit.id()};
+        auto *region = builder.make_side_exit_region({}, body);
+        builder.emplace_instruction<ResumeInInterpreterWithSideExitInstruction>(
+            entry, std::span<const ProgramValueRef>{}, region->id());
+        expect_invalid_with(builder,
+                            "may enter a safepoint in side-exit region");
+    }
+
     TEST(JitCfgVerifier, MachineRejectsCrossClassRegisterMove)
     {
         CompilationSession session{test::compiler_thread()};

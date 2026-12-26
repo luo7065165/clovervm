@@ -269,9 +269,10 @@ unused. Never compact the array while reusing instructions. For example,
 if a rewrite removes stop #1 from a graph with #0, #1 and #2, the next
 stop gets #3. The array has four entries and three owners.
 
-A live stop with zero roots and an unused index both have empty vectors.
-Drive emission from the surviving instructions. Each gets a PC entry
-even when its map is empty. An unused index gets none.
+A live stop with zero roots has an empty map. An unused Machine entry
+may still contain locations. Drive printing and emission from surviving
+instructions. Each gets a PC entry even when its map is empty. An unused
+index gets none.
 
 ### Core to MachineSSA lowering
 
@@ -602,8 +603,10 @@ published Machine graph. The [backend](../src/jit/aarch64_backend.cpp)
 borrows the maps from that graph. No allocator positions or references
 to slice storage escape into Machine IR.
 
-Print the ID alongside the MachineSSA instruction and the assigned
-locations alongside the Machine instruction. A Machine peephole rewrite
+MachineSSA prints `poll_with_ref_map {reference_map_id = rm0}`.
+Machine adds the assigned locations, for example
+`poll_with_ref_map {reference_map_id = rm0 [x3, spill_slot(-8)]}`.
+An empty Machine map prints `rm0 []`. A Machine peephole rewrite
 must preserve the root locations at each stop or rebuild its map. Keeping
 the same ID does not justify moving a poll across a spill or reload.
 
@@ -702,16 +705,17 @@ Reference maps additionally depend on scanning, timing and root selection.
 The [CFG verifier](../src/jit/cfg_verifier.cpp) checks the following
 properties of the published graph.
 
-- In MachineSSA and Machine, check every instruction carrying
-  `MayEnterSafepoint` for an in-range ID unique among live owners.
-  Check the effect independently of the list of known mapped opcodes
-  so a new safepoint cannot silently escape verification. Unused array
-  entries are allowed.
+- In MachineSSA and Machine, an instruction has a reference map ID
+  exactly when it carries `MayEnterSafepoint`. Check both properties
+  independently. Every owner needs an in-range ID unique across the graph.
+- Reject safepointing instructions in reachable side-exit regions. The
+  live-range scanner only records sites in the main graph.
 - MachineSSA entries are empty. In Machine IR both stop kinds may name
   spills and incoming parameters. Only polls may also name GPRs and outgoing
   argument cells. Check this on the owning opcode, so the temporary site
   list needs no stop kind.
-- Reject duplicate physical cells in a map.
+- Reject duplicate physical cells in each owned map. Skip location
+  checks for unused Machine entries.
 
 The backend checks register eligibility and frame bounds once the
 target layout is available. Validate incoming cells against the parameter
