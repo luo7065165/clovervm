@@ -740,6 +740,43 @@ namespace cl::jit
         }
     }
 
+    TEST(JitGraphRewriter, AdditionalPollGetsAFreshReferenceMap)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        struct InsertPoll
+        {
+            RewriteInsertion before_instruction(RewriteContext &context,
+                                                const GraphQueries &,
+                                                const Block &,
+                                                const Instruction &instruction)
+            {
+                if(instruction.kind() != InstructionKind::PollWithRefMap)
+                    return RewriteInsertion::none();
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollWithRefMapInstruction>(
+                        context.emplace_reference_map())});
+            }
+        } insert;
+        GraphRewriter rewriter(session, *graph);
+        rewriter.rewrite_instructions(InstructionTraversal(), insert);
+        ASSERT_EQ(2u, graph->reference_map_count());
+        ASSERT_EQ(3u, entry->instructions().size());
+        EXPECT_EQ(ReferenceMapId(1),
+                  entry->instruction_at(0).reference_map_id());
+        EXPECT_EQ(poll.id(), entry->instruction_at(1).id());
+        EXPECT_EQ(ReferenceMapId(0),
+                  entry->instruction_at(1).reference_map_id());
+    }
+
     TEST(JitGraphRewriter, ChecksReferenceMapIdCapacity)
     {
         constexpr size_t last = std::numeric_limits<uint32_t>::max();

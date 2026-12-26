@@ -3,6 +3,7 @@
 
 #include "jit/instruction_id.h"
 #include "jit/physical_location.h"
+#include "jit/reference_map.h"
 #include "jit/side_exit_region_id.h"
 #include "jit/tagged_value_facts.h"
 #include "object_model/value.h"
@@ -146,6 +147,7 @@ namespace cl::jit
         ControlFlow = 1 << 3,
         TerminateBlock = 1 << 4,
         MachineState = 1 << 5,
+        MayEnterSafepoint = 1 << 6,
     };
 
     constexpr EffectProfile operator|(EffectProfile lhs, EffectProfile rhs)
@@ -610,12 +612,22 @@ namespace cl::jit
             return NoAttributeSlot;
         }
 
+        template <typename Family>
+        static consteval uint8_t reference_map_id_slot_for()
+        {
+            if constexpr(requires { Family::AttributeIndex::reference_map_id; })
+                return Family::attribute_slot(
+                    Family::AttributeIndex::reference_map_id);
+            return NoAttributeSlot;
+        }
+
         IRLevelMask allowed_ir_levels;
         EffectProfile must_effects;
         EffectProfile may_effects;
         ResultDefinitionKind result_definition_kind;
         uint32_t side_exit_argument_start;
         uint8_t side_exit_region_slot;
+        uint8_t reference_map_id_slot;
         uint8_t fixed_operand_count;
         uint8_t attribute_count;
         uint8_t inline_slot_count;
@@ -923,6 +935,20 @@ namespace cl::jit
                                EffectProfile::TerminateBlock);
         }
 
+        bool may_enter_safepoint() const
+        {
+            return has_effects(instruction_kind_metadata(kind()).may_effects,
+                               EffectProfile::MayEnterSafepoint);
+        }
+
+        bool has_reference_map() const
+        {
+            return instruction_kind_metadata(kind()).reference_map_id_slot !=
+                   InstructionFamilyMetadata::NoAttributeSlot;
+        }
+
+        ReferenceMapId reference_map_id() const;
+
         bool has_side_exit() const
         {
             return instruction_kind_metadata(kind()).side_exit_region_slot !=
@@ -1203,6 +1229,7 @@ namespace cl::jit
     using InstructionAttributeStorage_StackLocation = uint64_t;
     using InstructionAttributeStorage_BytecodePCOffset = uint32_t;
     using InstructionAttributeStorage_SideExitRegionId = uint32_t;
+    using InstructionAttributeStorage_ReferenceMapId = uint32_t;
     using InstructionAttributeStorage_BlockEdge = uint32_t;
     using InstructionAttributeStorage_TrustedHandlerTarget = uint32_t;
 
@@ -1286,6 +1313,13 @@ namespace cl::jit
                                                   const uint32_t *words)
     {
         return decode_instruction_attribute_storage<BytecodePCOffset>(words);
+    }
+
+    inline ReferenceMapId
+    decode_instruction_attribute_ReferenceMapId(const CompilationStorage *,
+                                                const uint32_t *words)
+    {
+        return ReferenceMapId(*words);
     }
 
     inline SideExitRegionId
@@ -1374,6 +1408,12 @@ namespace cl::jit
         encode_instruction_attribute_storage(words, pc_offset);
     }
 
+    inline void encode_instruction_attribute_ReferenceMapId(
+        CompilationStorage *, uint32_t *words, ReferenceMapId id)
+    {
+        *words = id.value();
+    }
+
     inline void encode_instruction_attribute_SideExitRegionId(
         CompilationStorage *, uint32_t *words, SideExitRegionId region)
     {
@@ -1448,6 +1488,7 @@ namespace cl::jit
 #define CL_JIT_ATTRIBUTE_TYPE_StackLocation StackLocation
 #define CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset BytecodePCOffset
 #define CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId SideExitRegionId
+#define CL_JIT_ATTRIBUTE_TYPE_ReferenceMapId ReferenceMapId
 #define CL_JIT_ATTRIBUTE_TYPE_BlockEdge BlockEdge *
 #define CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget TrustedHandlerTarget
 #define CL_JIT_ATTRIBUTE_TYPE(attribute_class)                                 \
@@ -1935,6 +1976,7 @@ namespace cl::jit
 #undef CL_JIT_ATTRIBUTE_TYPE
 #undef CL_JIT_ATTRIBUTE_TYPE_BlockEdge
 #undef CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget
+#undef CL_JIT_ATTRIBUTE_TYPE_ReferenceMapId
 #undef CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId
 #undef CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset
 #undef CL_JIT_ATTRIBUTE_TYPE_StackLocation

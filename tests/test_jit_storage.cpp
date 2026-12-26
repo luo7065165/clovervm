@@ -322,6 +322,37 @@ namespace cl::jit
         EXPECT_FALSE(valid_stack_location_kind_attribute(0x100u));
     }
 
+    TEST(JitInstructionSchema, PollCarriesOneInlineReferenceMapId)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId id(0xfedcba98u);
+        const auto poll =
+            builder.make_instruction<PollWithRefMapInstruction>(id);
+        const Instruction instruction = poll;
+        const auto &metadata = instruction_kind_metadata(instruction.kind());
+        EXPECT_EQ(IRLevelMask::MachineSSAMachine, metadata.allowed_ir_levels);
+        EXPECT_EQ(EffectProfile::None, metadata.must_effects);
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint, metadata.may_effects);
+        EXPECT_EQ(ResultClass::None, instruction.result_class());
+        EXPECT_EQ(0u, instruction.operand_count());
+        EXPECT_EQ(1u, metadata.attribute_count);
+        EXPECT_EQ(1u, metadata.inline_slot_count);
+        EXPECT_FALSE(metadata.operands_are_indirect);
+        EXPECT_EQ(id.value(), instruction.slot(0));
+        EXPECT_TRUE(instruction.may_enter_safepoint());
+        ASSERT_TRUE(instruction.has_reference_map());
+        EXPECT_EQ(id, instruction.reference_map_id());
+        EXPECT_EQ(id, poll.reference_map_id());
+        EXPECT_FALSE(instruction.has_side_exit());
+
+        auto value = builder.make_instruction<ParameterF64Instruction>();
+        const Instruction box =
+            builder.make_instruction<BoxF64Instruction>(F64Ref(value));
+        EXPECT_FALSE(box.may_enter_safepoint());
+        EXPECT_FALSE(box.has_reference_map());
+    }
+
     TEST(JitInstructionSchema, GeneratesIntrinsicMetadata)
     {
         const InstructionFamilyMetadata &add =
@@ -905,6 +936,26 @@ namespace cl::jit
         EXPECT_EQ(rhs.instruction_id(), references[1].second);
         EXPECT_EQ(OperandClass::Snapshot, references[2].first);
         EXPECT_EQ(snapshot.instruction_id(), references[2].second);
+    }
+
+    TEST(JitInstructionReconstruction, PreservesPollReferenceMapId)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId id = builder.emplace_reference_map();
+        Instruction poll =
+            builder.make_instruction<PollWithRefMapInstruction>(id);
+        struct Identity
+        {
+            InstructionId resolve(InstructionId def) const { return def; }
+            BlockEdge *resolve(BlockEdge *edge) const { return edge; }
+        } resolver;
+        const Instruction rebuilt = rebuild_instruction_with_references(
+            poll, *builder.storage(), resolver, builder,
+            InstructionRebuildMode::AlwaysClone);
+        EXPECT_NE(poll.id(), rebuilt.id());
+        EXPECT_EQ(poll.kind(), rebuilt.kind());
+        EXPECT_EQ(id, rebuilt.reference_map_id());
     }
 
     TEST(JitInstructionReconstruction,

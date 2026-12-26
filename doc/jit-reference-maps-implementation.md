@@ -142,9 +142,11 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 6. Support polls in MachineSSA and Machine
 
-- [ ] Add `EffectProfile::MayEnterSafepoint`, the map ID attribute and
+- [x] Add `EffectProfile::MayEnterSafepoint`, the map ID attribute and
   `PollWithRefMap` at both machine levels in [instruction definitions](../src/jit/instruction.def).
-  Cover attribute storage, decoding, reconstruction and IR printing.
+  Cover typed and generic accessors, attribute storage, decoding and
+  ID printing. Check that reconstruction preserves the ID and that a
+  rewrite adding a second poll assigns it a fresh ID.
 - [ ] Record one site per instruction carrying the effect during scanning,
   even for operand-free polls. Check IDs before indexing in Release and
   Debug. Move sites through `ScanResult` and `AssignedProblem` to publication.
@@ -153,7 +155,7 @@ ABI. Step 3 can land any time after step 2 and before step 10.
   Reject executable emission of unsupported mapped instructions in both builds.
 - [ ] Extend the [CFG verifier](../src/jit/cfg_verifier.cpp) to check effect
   and ID agreement, unique in-range owners, empty MachineSSA maps and
-  legal, distinct Machine locations. Print each owner's ID and Machine roots.
+  legal, distinct Machine locations. Print Machine roots alongside the ID.
 - [ ] Build MachineSSA directly. Clone, remove and reorder polls. Check a
   surviving empty map, an invalid ID with zero roots and a graph with all
   polls removed. Simulate relocation through a register swap, a join,

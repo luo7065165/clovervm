@@ -31,6 +31,22 @@ namespace cl::jit
         }
     }  // namespace
 
+    TEST(JitIRPrint, PrintsPollReferenceMapId)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_reference_map();
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm1}",
+                  format_instruction(*graph, poll));
+    }
+
     TEST(JitIRPrint, PrintsDenseValuesAndPositionalOperands)
     {
         CompilationSession session{test::compiler_thread()};

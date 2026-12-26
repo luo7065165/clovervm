@@ -118,9 +118,11 @@ Unlike a snapshot, a map introduces no operands or uses.
 
 ### Safepoint effects
 
-Add `EffectProfile::MayEnterSafepoint` as an independent bit in
-[`EffectProfile`](../src/jit/instruction.h). It means execution can reach
-a safepoint directly or through a callee. A collection need not occur.
+[`Instruction::may_enter_safepoint()`](../src/jit/instruction.h) tests
+`EffectProfile::MayEnterSafepoint` in the instruction's possible effects.
+Execution can reach a safepoint directly or through a callee. A poll can
+take the fast path, so the effect is optional. `has_reference_map()`
+independently checks for the `reference_map_id` attribute in the layout.
 
 **Every MachineSSA or Machine instruction carrying `MayEnterSafepoint`
 must carry exactly one `ReferenceMapId`.** This applies to every opcode,
@@ -258,8 +260,11 @@ rewrite discards its staged IDs and leaves the graph's mutation generation
 unchanged.
 
 **MachineSSA rewrites.** In-place rewrites preserve the existing array.
-Retained instructions keep their IDs. New stops,
-including clones, append fresh entries. Removing a stop leaves its entry
+Retained instructions keep their IDs. [Instruction reconstruction](../src/jit/instruction_reconstruction.h)
+copies the ID even in `AlwaysClone` mode. When both the original and a
+second stop will survive, the transformation constructs the additional
+stop with a fresh ID from `context.emplace_reference_map()`.
+Removing a stop leaves its entry
 unused. Never compact the array while reusing instructions. For example,
 if a rewrite removes stop #1 from a graph with #0, #1 and #2, the next
 stop gets #3. The array has four entries and three owners.

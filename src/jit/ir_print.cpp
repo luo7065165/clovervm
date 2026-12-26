@@ -347,6 +347,13 @@ namespace cl::jit
                 format("{}", pc_offset);
             }
 
+            void attribute_ReferenceMapId(std::string_view name,
+                                          ReferenceMapId id)
+            {
+                attribute_separator(name);
+                format("rm{}", id.value());
+            }
+
             void attribute_SideExitRegionId(std::string_view name,
                                             SideExitRegionId region)
             {

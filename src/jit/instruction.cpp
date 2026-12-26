@@ -37,6 +37,14 @@ namespace cl::jit
         return entry().slot(index);
     }
 
+    ReferenceMapId Instruction::reference_map_id() const
+    {
+        const uint8_t index =
+            instruction_kind_metadata(kind()).reference_map_id_slot;
+        assert(index != InstructionFamilyMetadata::NoAttributeSlot);
+        return ReferenceMapId(slot(index));
+    }
+
     SideExitRegionId Instruction::side_exit_region() const
     {
         const uint8_t index =
@@ -69,9 +77,9 @@ namespace cl::jit
             IRLevelMask allowed_ir_levels, InstructionResultInfo result,
             EffectProfile must_effects, EffectProfile may_effects,
             uint32_t side_exit_argument_start, uint8_t side_exit_region_slot,
-            uint8_t fixed_operand_count, uint8_t attribute_count,
-            uint8_t inline_slot_count, bool has_variadic_operands,
-            bool operands_are_indirect)
+            uint8_t reference_map_id_slot, uint8_t fixed_operand_count,
+            uint8_t attribute_count, uint8_t inline_slot_count,
+            bool has_variadic_operands, bool operands_are_indirect)
         {
             assert(inline_slot_count <= Instruction::InlineSlotCount);
             assert(has_effects(may_effects, must_effects));
@@ -95,6 +103,7 @@ namespace cl::jit
                     result.definition_kind,
                     side_exit_argument_start,
                     side_exit_region_slot,
+                    reference_map_id_slot,
                     fixed_operand_count,
                     attribute_count,
                     inline_slot_count,
@@ -173,6 +182,8 @@ namespace cl::jit
                 ir_levels, result, (effects).must_effects,                     \
                 (effects).may_effects, side_exit_argument_start,               \
                 InstructionFamilyMetadata::side_exit_region_slot_for<          \
+                    name##Instruction>(),                                      \
+                InstructionFamilyMetadata::reference_map_id_slot_for<          \
                     name##Instruction>(),                                      \
                 fixed_operand_count, attribute_count, inline_slot_count,       \
                 has_variadic_operands, operands_are_indirect);                 \
