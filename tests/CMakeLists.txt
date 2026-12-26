@@ -39,6 +39,7 @@ target_sources(test_clovervm PRIVATE
 	test_line_tab.cpp
 	test_separator_search.cpp
 	test_bigint.cpp
+	test_bit_set_vector.cpp
 	test_bytecode.cpp
 	test_codegen.cpp
 	test_exception_handling.cpp

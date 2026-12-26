@@ -128,6 +128,7 @@ add_library(libclovervm_objects OBJECT
     runtime/gc_module.h
     runtime/fatal.cpp
     runtime/fatal.h
+    util/bit_set_vector.h
     util/compiler.h
     util/result.h
     builtin_types/enumerate.cpp
