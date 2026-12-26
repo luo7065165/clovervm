@@ -144,7 +144,7 @@ remain in the original graph until the rewrite.
 
 ## Lowering Boundary
 
-The planned [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
+The [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
 selects instructions for sinking after Core optimization, then plans
 side exits before rewriting the graph. The backend supplies no sinking
 decisions. Side-exit lowering shares the rewrite with reference map ID

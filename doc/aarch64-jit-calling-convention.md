@@ -215,15 +215,16 @@ value across the call in a surviving register or an ordinary JIT spill slot.
 These calls cannot trigger a safepoint. Spilling a tagged value does not
 by itself make that value visible to the collector.
 
-A graph containing a native call is non-leaf. After side-exit lowering, MachineSSA
-IR stores incoming `x30` in the compiled-return frame-header slot at function
-entry and restores it immediately before each normal return. The save and
+A graph containing a call or poll is non-leaf. After Core lowering,
+the backend inserts MachineSSA instructions to save incoming `x30` in the compiled-return frame-header slot at function
+entry and restore it immediately before each normal return. The save and
 restores are explicit `MachineState` effects, not hidden emitter behavior. Leaf
 graphs retain their prologue-free return shape. The initial pass does not
 shrink-wrap this preservation.
 
 The [AArch64 link-register preservation pass](../src/jit/aarch64_link_register_preservation.cpp)
-recognizes `NoSafepointCall` and `BoxF64` as native calls. The backend
+accounts for both managed call forms, both native call forms, the
+`BoxF64` stub and the poll slow path. The backend
 supplies [operand locations and clobbers](../src/jit/aarch64_allocation_constraints.cpp)
 for each lowering. The register allocator uses those constraints to decide
 where to split and spill.

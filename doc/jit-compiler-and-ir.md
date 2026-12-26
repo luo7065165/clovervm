@@ -796,7 +796,7 @@ def. Generic use traversal, rewriting, constant folding, CSE, and dependency
 ordering continue to see it. Snapshot reachability keeps it alive, and a
 verifier rejects any ordinary executable use of a result marked sunk.
 
-The planned [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
+The [`lower_to_machine_ssa` pass](jit-reference-maps.md#core-to-machinessa-lowering)
 selects instructions for sinking after the final Core optimizations.
 It consumes the selection during side-exit planning and the shared
 lowering rewrite. No sinking decision crosses the backend interface.
