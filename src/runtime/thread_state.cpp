@@ -201,7 +201,7 @@ namespace cl
                                                    uint32_t parameter_idx,
                                                    Value value)
     {
-        adapter_fp[adapter->encode_reg(parameter_idx)] = value;
+        adapter_fp[adapter->frame_offset_for_register(parameter_idx)] = value;
     }
 
     Value ThreadState::call_clovervm_function_with_args(

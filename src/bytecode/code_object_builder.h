@@ -300,7 +300,7 @@ namespace cl
         int8_t encode_reg(uint32_t reg) const
         {
             assert(code_obj != nullptr);
-            return code_obj->encode_reg(reg);
+            return int8_t(code_obj->frame_offset_for_register(reg));
         }
 
         bool is_call_frame_aligned_register(uint32_t first_arg_reg) const;

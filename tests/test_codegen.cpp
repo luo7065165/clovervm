@@ -2477,9 +2477,9 @@ TEST(Codegen,
         EXPECT_LT(callable, outgoing);
         EXPECT_LT(containers + 1, outgoing);
         ASSERT_EQ(3u, instruction.sources().size());
-        EXPECT_EQ(code->encode_reg(containers),
+        EXPECT_EQ(code->frame_offset_for_register(containers),
                   instruction.sources()[1].frame_offset);
-        EXPECT_EQ(code->encode_reg(containers + 1),
+        EXPECT_EQ(code->frame_offset_for_register(containers + 1),
                   instruction.sources()[2].frame_offset);
         EXPECT_EQ(instruction.sources()[1].frame_offset - 1,
                   instruction.sources()[2].frame_offset);
@@ -2821,9 +2821,9 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
             EXPECT_LT(*pair + 1, containers);
             EXPECT_LT(containers + 1, outgoing);
             ASSERT_EQ(4u, instruction.sources().size());
-            EXPECT_EQ(code->encode_reg(containers),
+            EXPECT_EQ(code->frame_offset_for_register(containers),
                       instruction.sources()[2].frame_offset);
-            EXPECT_EQ(code->encode_reg(containers + 1),
+            EXPECT_EQ(code->frame_offset_for_register(containers + 1),
                       instruction.sources()[3].frame_offset);
             EXPECT_NE(nullptr, instruction.expanded_call_cache());
         }

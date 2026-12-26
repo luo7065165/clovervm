@@ -198,7 +198,7 @@ namespace
             keyword.code_object = old_code;
             keyword.n_pos_args = 3;
             keyword.n_kw_args = 2;
-            keyword.keyword_dest_regs = std::make_unique<int8_t[]>(2);
+            keyword.keyword_dest_regs = std::make_unique<int32_t[]>(2);
             keyword.keyword_dest_regs[0] = -2;
             keyword.keyword_dest_regs[1] = -3;
             caches.expanded_call_caches.resize(1);

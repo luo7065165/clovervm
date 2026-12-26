@@ -176,7 +176,8 @@ TEST(BytecodeInstruction, compact_register_forms_are_normalized)
     ASSERT_EQ(1, instruction.destinations().size());
     EXPECT_EQ(BytecodeValueLocationKind::StackSlot,
               instruction.destinations()[0].kind);
-    EXPECT_EQ(code_object->encode_reg(instruction.operands()[0].value),
+    EXPECT_EQ(code_object->frame_offset_for_register(
+                  instruction.operands()[0].signed_value()),
               instruction.destinations()[0].frame_offset);
     EXPECT_LT(instruction.destinations()[0].frame_offset, 0);
 }
@@ -312,10 +313,10 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
     live.guard = CallTargetGuard::receiver_shape(
         target.value().get_ptr()->get_shape(), cell.get());
     live.n_kw_args = 3;
-    live.keyword_dest_regs = std::make_unique<int8_t[]>(live.n_kw_args);
+    live.keyword_dest_regs = std::make_unique<int32_t[]>(live.n_kw_args);
     live.keyword_dest_regs[0] = -1;
     live.keyword_dest_regs[1] = -2;
-    live.keyword_dest_regs[2] = -3;
+    live.keyword_dest_regs[2] = 129;
 
     InlineCacheTables snapshot_tables = live_tables;
     ASSERT_EQ(1, snapshot_tables.keyword_call_caches.size());
@@ -330,7 +331,7 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
     EXPECT_NE(live.keyword_dest_regs.get(), snapshot.keyword_dest_regs.get());
     EXPECT_EQ(-1, snapshot.keyword_dest_regs[0]);
     EXPECT_EQ(-2, snapshot.keyword_dest_regs[1]);
-    EXPECT_EQ(-3, snapshot.keyword_dest_regs[2]);
+    EXPECT_EQ(129, snapshot.keyword_dest_regs[2]);
 
     live.keyword_dest_regs[1] = -4;
     EXPECT_EQ(-2, snapshot.keyword_dest_regs[1]);

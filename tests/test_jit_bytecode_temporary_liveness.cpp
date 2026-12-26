@@ -73,6 +73,23 @@ namespace cl::jit
         EXPECT_FALSE(live.live_before(6, 0));
     }
 
+    TEST_F(JitBytecodeTemporaryLiveness, ImplicitReceiverBeyondSignedByte)
+    {
+        // One local and 126 temporaries put the pair at fp[-128..-129].
+        {
+            CodeObjectBuilder::TemporaryReg t(code, 128);
+            code.emit_call_method_positional(0, t + 126, 0).value();
+            code.emit_return(0).value();
+        }
+        CodeObject *object = code.finalize().value();
+        BytecodeDecoder decoder(*object);
+        BytecodeTemporaryLiveness live(*object, decoder);
+        live.prepare_block(decoder.blocks()[0]);
+        EXPECT_FALSE(live.live_before(1, 125));
+        EXPECT_TRUE(live.live_before(1, 126));
+        EXPECT_TRUE(live.live_before(1, 127));
+    }
+
     TEST_F(JitBytecodeTemporaryLiveness, BranchCombinesBothSuccessors)
     {
         JumpTarget alternate(&code);

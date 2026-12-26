@@ -197,8 +197,6 @@ namespace cl
     class AstCodegen
     {
     public:
-        using RegisterIndex = int32_t;
-
         AstCodegen(ThreadState *_thread, const AstVector &_av,
                    CodeObjectBuilder *_code_obj,
                    const CompilationScopeAnalysis &_scopes, int32_t _body_idx,

@@ -2406,12 +2406,14 @@ def run(fail):
                 EXPECT_EQ(caller_low, fp + FrameHeaderSize +
                                           code->get_padded_n_parameters());
                 EXPECT_TRUE(caller_low[1].is_smi());
-                EXPECT_EQ(caller_fp[caller->encode_reg(0)], caller_low[0]);
-                int32_t held_reg =
+                EXPECT_EQ(caller_fp[caller->frame_offset_for_register(0)],
+                          caller_low[0]);
+                RegisterIndex held_reg =
                     caller->get_local_scope_ptr()->lookup_slot_index_local(
                         interned_string(current_thread, L"held"));
                 ASSERT_GE(held_reg, 0);
-                Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+                Value held =
+                    caller_fp[caller->frame_offset_for_register(held_reg)];
                 ASSERT_TRUE(held.is_collectible_ptr());
                 auto roots = cl::test::collect_thread_roots(*current_thread);
                 EXPECT_TRUE(roots.contains(held.as.ptr));
@@ -4156,8 +4158,8 @@ calculate(5.0, 2.0)
         Value *fp = frame.data() + 32;
         fp[FrameHeaderPreviousFpOffset] =
             encode_frame_payload_ptr(static_cast<Value *>(nullptr));
-        fp[code->encode_reg(0)] = lhs.raw_value();
-        fp[code->encode_reg(1)] = rhs.raw_value();
+        fp[code->frame_offset_for_register(0)] = lhs.raw_value();
+        fp[code->frame_offset_for_register(1)] = rhs.raw_value();
         StackRoot<Value> result(thread, enter_aarch64_jit_from_native(
                                             *thread, fp, *code, *compiled));
         ASSERT_TRUE(has_native_layout<Float>(result.raw_value()));

@@ -93,10 +93,11 @@ namespace cl
     }
 
     static BytecodeValueLocation
-    register_location(const CodeObject &code_object, uint32_t register_index)
+    register_location(const CodeObject &code_object,
+                      RegisterIndex register_index)
     {
         return BytecodeValueLocation::stack_slot(
-            code_object.encode_reg(register_index));
+            code_object.frame_offset_for_register(register_index));
     }
 
     class BytecodeInstruction::EffectsBuilder
@@ -108,10 +109,10 @@ namespace cl
         {
         }
 
-        uint32_t operand(size_t idx) const
+        int32_t operand(size_t idx) const
         {
             assert(idx < instruction.operands_.size());
-            return instruction.operands_[idx].value;
+            return instruction.operands_[idx].signed_value();
         }
 
         void source_accumulator()
@@ -147,33 +148,35 @@ namespace cl
             // Padding and continuation storage have no logical registers.
             assert(count == code_object.get_interpreter_below_fp_slots());
             add_registers(instruction.destinations_,
-                          code_object.get_padded_n_parameters() +
+                          int32_t(code_object.get_padded_n_parameters()) +
                               FrameHeaderSize,
                           code_object.n_locals + code_object.n_temporaries);
         }
 
         void source_locals(uint32_t count)
         {
-            uint32_t first_local =
-                code_object.get_padded_n_parameters() + FrameHeaderSize;
+            RegisterIndex first_local =
+                int32_t(code_object.get_padded_n_parameters()) +
+                FrameHeaderSize;
             add_registers(instruction.sources_, first_local, count);
         }
 
         void destination_locals(uint32_t count)
         {
-            add_registers(
-                instruction.destinations_,
-                code_object.get_padded_n_parameters() + FrameHeaderSize, count);
+            add_registers(instruction.destinations_,
+                          int32_t(code_object.get_padded_n_parameters()) +
+                              FrameHeaderSize,
+                          count);
         }
 
     private:
         void add_registers(std::vector<BytecodeValueLocation> &locations,
-                           uint32_t first_register, uint32_t count)
+                           RegisterIndex first_register, uint32_t count)
         {
             for(uint32_t offset = 0; offset < count; ++offset)
             {
-                locations.push_back(
-                    register_location(code_object, first_register + offset));
+                locations.push_back(register_location(
+                    code_object, first_register + int32_t(offset)));
             }
         }
 
@@ -817,7 +820,7 @@ namespace cl
             uint32_t value;
             if(kind == BytecodeOperandKind::Register)
             {
-                value = code_object.decode_reg(
+                value = code_object.register_for_frame_offset(
                     int8_t(code_object.code[operand_offset]));
             }
             else if(kind == BytecodeOperandKind::Smi8)
@@ -855,7 +858,8 @@ namespace cl
             instruction.semantic_opcode_ = Bytecode::Ldar;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 code_object.decode_reg(-int8_t(fast_index) - 1)});
+                 uint32_t(code_object.register_for_frame_offset(
+                     -int32_t(fast_index) - 1))});
         }
         else if(instruction.encoded_opcode_ >= Bytecode::Star0 &&
                 instruction.encoded_opcode_ <= Bytecode::Star15)
@@ -865,7 +869,8 @@ namespace cl
             instruction.semantic_opcode_ = Bytecode::Star;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 code_object.decode_reg(-int8_t(fast_index) - 1)});
+                 uint32_t(code_object.register_for_frame_offset(
+                     -int32_t(fast_index) - 1))});
         }
 
         if(info.compound_role == BytecodeCompoundRole::MethodLoad)

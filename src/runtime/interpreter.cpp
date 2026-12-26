@@ -60,7 +60,7 @@
 
 namespace cl
 {
-    static constexpr int8_t KeywordDestKwargsDict = 0;
+    static constexpr int32_t KeywordDestKwargsDict = 0;
 
     static int64_t count_redundant_sign_bits(int64_t value)
     {
@@ -289,9 +289,9 @@ namespace cl
 
     NOINLINE INTERP_CC Value unbound_local_error(PARAMS)
     {
-        int8_t reg = pc[1];
-        uint32_t slot_idx = code_object->decode_reg(reg);
-        assert(slot_idx < code_object->local_scope.extract()->size());
+        int32_t reg = int8_t(pc[1]);
+        RegisterIndex slot_idx = code_object->register_for_frame_offset(reg);
+        assert(uint32_t(slot_idx) < code_object->local_scope.extract()->size());
         {
             TValue<String> name =
                 code_object->local_scope.extract()->get_name_by_slot_index(
@@ -314,11 +314,12 @@ namespace cl
 
     NOINLINE INTERP_CC Value empty_cell_error(PARAMS)
     {
-        uint32_t slot_idx = code_object->decode_reg(int8_t(pc[1]));
-        uint32_t first_local =
-            code_object->get_padded_n_parameters() + FrameHeaderSize;
+        RegisterIndex slot_idx =
+            code_object->register_for_frame_offset(int8_t(pc[1]));
+        RegisterIndex first_local =
+            int32_t(code_object->get_padded_n_parameters()) + FrameHeaderSize;
         if(slot_idx < first_local ||
-           slot_idx - first_local >= code_object->n_freevars)
+           uint32_t(slot_idx - first_local) >= code_object->n_freevars)
         {
             MUSTTAIL return unbound_local_error(ARGS);
         }
@@ -664,7 +665,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->encode_reg(slot_idx)];
+            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -682,17 +683,17 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    static constexpr uint32_t ClassBodyNameParameter = 0;
-    static constexpr uint32_t ClassBodyBasesParameter = 1;
+    static constexpr RegisterIndex ClassBodyNameParameter = 0;
+    static constexpr RegisterIndex ClassBodyBasesParameter = 1;
 
     static Expected<Value> build_class_from_frame(ThreadState *thread,
                                                   Value *fp,
                                                   CodeObject *body_code)
     {
         TValue<String> class_name = TValue<String>::from_value_assumed(
-            fp[body_code->encode_reg(ClassBodyNameParameter)]);
+            fp[body_code->frame_offset_for_register(ClassBodyNameParameter)]);
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
-            fp[body_code->encode_reg(ClassBodyBasesParameter)]);
+            fp[body_code->frame_offset_for_register(ClassBodyBasesParameter)]);
 
         StackRoot<TValue<ClassObject>> cls(
             thread, CL_TRY(ClassObject::make(
@@ -706,7 +707,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->encode_reg(slot_idx)];
+            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -1365,7 +1366,7 @@ namespace cl
                                 const CallTargetDescriptor &target,
                                 uint32_t n_pos_args, uint32_t n_kw_args,
                                 uint32_t default_fill_start_slot,
-                                std::unique_ptr<int8_t[]> keyword_dest_regs)
+                                std::unique_ptr<int32_t[]> keyword_dest_regs)
     {
         TValue<Function> fun = target.function;
         cache.guard = target.guard;
@@ -1437,8 +1438,8 @@ namespace cl
             filled[idx] = true;
         }
 
-        std::unique_ptr<int8_t[]> keyword_dest_regs =
-            std::make_unique<int8_t[]>(n_kw_args);
+        std::unique_ptr<int32_t[]> keyword_dest_regs =
+            std::make_unique<int32_t[]>(n_kw_args);
         CodeObject *target_code_object = function->code_object.extract();
         FunctionKeywordRemap &remap =
             target_code_object->function_keyword_remap;
@@ -1485,7 +1486,7 @@ namespace cl
 
             filled[parameter_idx] = true;
             keyword_dest_regs[kw_idx] =
-                target_code_object->encode_reg(parameter_idx);
+                target_code_object->frame_offset_for_register(parameter_idx);
             assert(keyword_dest_regs[kw_idx] != KeywordDestKwargsDict);
         }
 
@@ -1550,7 +1551,7 @@ namespace cl
         {
             uint32_t default_idx = param_idx - first_default_slot;
             assert(default_idx < defaults.extract()->size());
-            new_fp[target_code_object->encode_reg(param_idx)] =
+            new_fp[target_code_object->frame_offset_for_register(param_idx)] =
                 defaults.extract()->item_unchecked(default_idx);
         }
     }
@@ -1650,8 +1651,8 @@ namespace cl
         uint32_t n_positional_parameters =
             fun.extract()->call_signature.function.n_positional_parameters;
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->encode_reg(n_positional_parameters)] =
-            varargs_tuple.raw_value();
+        new_fp[target_code_object->frame_offset_for_register(
+            n_positional_parameters)] = varargs_tuple.raw_value();
     }
 
     static ALWAYSINLINE uint32_t kwargs_parameter_idx(TValue<Function> fun)
@@ -1670,8 +1671,8 @@ namespace cl
                                                    TValue<Dict> kwargs_dict)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->encode_reg(kwargs_parameter_idx(fun))] =
-            kwargs_dict.raw_value();
+        new_fp[target_code_object->frame_offset_for_register(
+            kwargs_parameter_idx(fun))] = kwargs_dict.raw_value();
     }
 
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
@@ -1870,7 +1871,7 @@ namespace cl
         copy_positional_arguments(caller_low - 1, args, n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
-            int8_t dest = cache.keyword_dest_regs[idx];
+            int32_t dest = cache.keyword_dest_regs[idx];
             if(dest != KeywordDestKwargsDict)
             {
                 new_fp[dest] = fp[first_kw_value_reg - int32_t(idx)];
@@ -1941,8 +1942,10 @@ namespace cl
         StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
-            new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
-            new_fp[target_code->encode_reg(1)] = keywords.raw_value();
+            new_fp[target_code->frame_offset_for_register(0)] =
+                positional.tuple.raw_value();
+            new_fp[target_code->frame_offset_for_register(1)] =
+                keywords.raw_value();
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&

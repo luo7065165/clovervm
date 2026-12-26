@@ -7120,7 +7120,7 @@ def invoke(obj):
     EXPECT_EQ(shape.get(), cache.guard.identity);
     ASSERT_NE(nullptr, cache.guard.validity_cell);
     EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
-    const int8_t *destinations = cache.keyword_dest_regs.get();
+    const int32_t *destinations = cache.keyword_dest_regs.get();
     ASSERT_NE(nullptr, destinations);
 
     EXPECT_EQ(Value::from_smi(23), context.thread()->call_clovervm_function(
@@ -12382,7 +12382,7 @@ struct MethodLoadTestCode
 {
     CodeObject *code;
     uint32_t load_pc;
-    uint32_t pair_reg;
+    RegisterIndex pair_reg;
 };
 
 static MethodLoadTestCode
@@ -12397,7 +12397,7 @@ make_method_load_test_code(test::VmTestContext &context,
         name);
     builder.configure_positional_function(2);
     uint32_t load_pc;
-    uint32_t pair_reg;
+    RegisterIndex pair_reg;
     {
         CodeObjectBuilder::TemporaryReg pair(builder, 2);
         pair_reg = pair;
@@ -12441,7 +12441,7 @@ TEST(Interpreter, load_method_pair_decodes_as_one_instruction)
     ASSERT_EQ(4u, load.operands().size());
     EXPECT_EQ(test.pair_reg + 1, load.operands()[0].value);
     EXPECT_EQ(test.pair_reg, load.operands()[3].value);
-    int32_t pair_offset = test.code->encode_reg(test.pair_reg);
+    int32_t pair_offset = test.code->frame_offset_for_register(test.pair_reg);
     ASSERT_EQ(1u, load.sources().size());
     EXPECT_EQ(pair_offset - 1, load.sources()[0].frame_offset);
     ASSERT_EQ(3u, load.destinations().size());
@@ -12792,8 +12792,8 @@ struct MethodCallTestCode
 {
     CodeObject *code;
     uint32_t call_pc;
-    uint32_t pair_reg;
-    uint32_t keyword_reg;
+    RegisterIndex pair_reg;
+    RegisterIndex keyword_reg;
 };
 
 static MethodCallTestCode
@@ -12810,8 +12810,8 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
     builder.configure_positional_function(attribute.has_value() ? 1 : 2);
 
     uint32_t call_pc;
-    uint32_t pair_reg;
-    uint32_t keyword_reg;
+    RegisterIndex pair_reg;
+    RegisterIndex keyword_reg;
     {
         // The slot preceding the pair aligns S+1 and can hold the keyword.
         CodeObjectBuilder::TemporaryReg keyword(builder, 1,
@@ -12916,14 +12916,15 @@ class ClassMethod:
         EXPECT_EQ(test.call_pc + (keyword ? 7 : 4),
                   instruction.next_pc_offset());
         ASSERT_EQ(keyword ? 4u : 3u, instruction.sources().size());
-        int32_t pair_offset = test.code->encode_reg(test.pair_reg);
+        int32_t pair_offset =
+            test.code->frame_offset_for_register(test.pair_reg);
         for(int32_t i = 0; i < 3; ++i)
         {
             EXPECT_EQ(pair_offset - i, instruction.sources()[i].frame_offset);
         }
         if(keyword)
         {
-            EXPECT_EQ(test.code->encode_reg(test.keyword_reg),
+            EXPECT_EQ(test.code->frame_offset_for_register(test.keyword_reg),
                       instruction.sources()[3].frame_offset);
         }
         ASSERT_EQ(1u, instruction.destinations().size());
@@ -13692,12 +13693,12 @@ True
                 fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
                       fp + FrameHeaderSize + code->get_padded_n_parameters());
-            int32_t held_reg =
+            RegisterIndex held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
-            Value argument = fp[code->encode_reg(0)];
+            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
+            Value argument = fp[code->frame_offset_for_register(0)];
             ASSERT_TRUE(held.is_collectible_ptr());
             ASSERT_TRUE(argument.is_collectible_ptr());
 
@@ -13818,17 +13819,17 @@ True
             EXPECT_EQ(observation.return_pc, return_pc);
             EXPECT_EQ(observation.probes++ == 0 ? Value::True()
                                                 : Value::False(),
-                      caller_fp[caller->encode_reg(0)]);
+                      caller_fp[caller->frame_offset_for_register(0)]);
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
                       fp + FrameHeaderSize + code->get_padded_n_parameters());
             EXPECT_EQ(record.frame_low(),
                       fp - code->get_interpreter_below_fp_slots());
 
-            int32_t held_reg =
+            RegisterIndex held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
             ASSERT_TRUE(held.is_collectible_ptr());
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
