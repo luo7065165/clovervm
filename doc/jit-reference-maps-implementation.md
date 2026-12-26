@@ -12,7 +12,7 @@ landing order. The prerequisites show which changes actually need one another.
 
 | Step | Prerequisites | Commit |
 |---|---|---|
-| [1. Separate lowering from emission](#1-separate-lowering-from-emission) | None | — |
+| [1. Separate lowering from emission](#1-separate-lowering-from-emission) | None | `a82d96ed`, `344d8eb7` |
 | [2. Give stack areas distinct identities](#2-give-stack-areas-distinct-identities) | None | — |
 | [3. Support fixed stack clobbers](#3-support-fixed-stack-clobbers) | 2 | — |
 | [4. Compute reference maps during publication](#4-compute-reference-maps-during-publication) | 2 | — |
@@ -34,13 +34,13 @@ ABI. Step 3 can land any time after step 2 and before step 10.
   into `lower_to_machine_ssa(session, graph)`. Select sunk instructions
   and plan exits against the original Core graph inside the pass. Commit
   one rewrite and update existing callers.
-- [ ] Extract [`lower_to_aarch64_machine_ir`](jit-reference-maps.md#shared-aarch64-lowering-entry-point)
+- [x] Extract [`lower_to_aarch64_machine_ir`](jit-reference-maps.md#shared-aarch64-lowering-entry-point)
   in the [AArch64 backend](../src/jit/aarch64_backend.cpp). Return the
   session-backed Machine graph, effective assignments and spill extent.
   Keep link-register preservation, constraints and allocation in this path.
-- [ ] Make `compile_to_aarch64` call the shared path and then emit. Preserve
+- [x] Make `compile_to_aarch64` call the shared path and then emit. Preserve
   error propagation and call each IR observer exactly once.
-- [ ] Lower an existing Core graph with a side exit without a code cache
+- [x] Lower an existing Core graph with a side exit without a code cache
   or thunk. Check the sunk `BoxF64`, recovery operands and observer order.
   Run the same supported graph through the existing execution path.
 
