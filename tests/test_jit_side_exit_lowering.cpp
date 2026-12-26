@@ -9,9 +9,42 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <span>
 
 namespace cl::jit
 {
+    namespace
+    {
+        template <typename Owner> void check_side_exit_accessors(Owner owner)
+        {
+            const Instruction instruction = owner;
+            ASSERT_TRUE(instruction.has_side_exit());
+            EXPECT_EQ(owner.side_exit_region(), instruction.side_exit_region());
+            const auto expected = owner.side_exit_arguments();
+            const auto actual = instruction.side_exit_arguments();
+            ASSERT_EQ(expected.size(), actual.size());
+            for(size_t i = 0; i < expected.size(); ++i)
+                EXPECT_EQ(expected[i].instruction_id(),
+                          actual[i].instruction_id());
+        }
+    }  // namespace
+
+    TEST(JitSideExitLowering, RecognizesSideExitWithNoRecoveryArguments)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        auto value = builder.make_instruction<ParameterInstruction>();
+        const Instruction guard =
+            builder.make_instruction<InlineTagGuardWithSideExitInstruction>(
+                TaggedValueRef(value), std::span<const ProgramValueRef>{},
+                TaggedValueClass::smi(), SideExitRegionId(17));
+        EXPECT_FALSE(value.has_side_exit());
+        ASSERT_TRUE(guard.has_side_exit());
+        EXPECT_EQ(SideExitRegionId(17), guard.side_exit_region());
+        EXPECT_TRUE(guard.side_exit_arguments().empty());
+    }
+
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)
     {
         CompilationSession session{test::compiler_thread()};
@@ -64,6 +97,7 @@ namespace cl::jit
         ASSERT_EQ(1u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
                          .as<ResumeInInterpreterWithSideExitInstruction>();
+        check_side_exit_accessors(owner);
         EXPECT_TRUE(old_owner.is_poisoned());
         EXPECT_TRUE(first_box.is_poisoned());
         EXPECT_TRUE(second_box.is_poisoned());
@@ -248,6 +282,7 @@ namespace cl::jit
         ASSERT_EQ(2u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
                          .as<InlineTagGuardWithSideExitInstruction>();
+        check_side_exit_accessors(owner);
         EXPECT_TRUE(guard.is_poisoned());
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_EQ(parameter.id(), owner.value().instruction_id());
@@ -314,6 +349,9 @@ namespace cl::jit
         ValidityCellGuardWithSideExitInstruction lowered_validity =
             entry->instruction_at(2)
                 .as<ValidityCellGuardWithSideExitInstruction>();
+        check_side_exit_accessors(lowered_pointer_and_shape);
+        check_side_exit_accessors(lowered_shape_only);
+        check_side_exit_accessors(lowered_validity);
         EXPECT_EQ(shape, lowered_pointer_and_shape.expected_shape());
         EXPECT_EQ(
             ShapeGuardWithSideExitSubkind::PointerAndShapeGuardWithSideExit,
@@ -367,6 +405,7 @@ namespace cl::jit
         ASSERT_EQ(2u, entry->instructions().size());
         auto owner =
             entry->instruction_at(0).as<AddSMIWithSideExitInstruction>();
+        check_side_exit_accessors(owner);
         EXPECT_TRUE(add.is_poisoned());
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_EQ(lhs.id(), owner.lhs().instruction_id());

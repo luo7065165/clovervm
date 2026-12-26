@@ -403,20 +403,6 @@ namespace cl::jit
                                    " belongs to more than one instruction "
                                    "position");
                 }
-                CfgVerificationResult side_exit_verification{true, {}};
-                auto verify_side_exit_owner = [&](auto owner) {
-                    side_exit_verification = verify_region_owner_binding(
-                        graph, instruction, owner.side_exit_region(),
-                        owner.side_exit_arguments());
-                    if(side_exit_verification.valid &&
-                       referenced_side_exit_regions
-                           .insert(owner.side_exit_region())
-                           .second)
-                    {
-                        side_exit_region_order.push_back(
-                            owner.side_exit_region());
-                    }
-                };
                 switch(CL_JIT_INSTRUCTION_MATCH(instruction))
                 {
                     CL_JIT_INSTRUCTION_CASE(RegisterMove, move)
@@ -456,41 +442,21 @@ namespace cl::jit
                         }
                         break;
                     }
-                    CL_JIT_INSTRUCTION_FAMILY_CASE(
-                        BinaryArithmeticSMIWithSideExit, owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
-                                                   owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_CASE(ValidityCellGuardWithSideExit,
-                                            owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_CASE(InlineTagGuardWithSideExit, owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
-                    CL_JIT_INSTRUCTION_CASE(ResumeInInterpreterWithSideExit,
-                                            owner)
-                    {
-                        verify_side_exit_owner(owner);
-                        break;
-                    }
                     default:
                         break;
                 }
-                if(!side_exit_verification.valid)
+                if(instruction.has_side_exit())
                 {
-                    return side_exit_verification;
+                    const SideExitRegionId region =
+                        instruction.side_exit_region();
+                    CfgVerificationResult verification =
+                        verify_region_owner_binding(
+                            graph, instruction, region,
+                            instruction.side_exit_arguments());
+                    if(!verification.valid)
+                        return verification;
+                    if(referenced_side_exit_regions.insert(region).second)
+                        side_exit_region_order.push_back(region);
                 }
                 if(instruction.kind() == InstructionKind::TrustedHandlerCall)
                 {

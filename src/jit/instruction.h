@@ -31,6 +31,7 @@ namespace cl::jit
     class BlockEdge;
     class CompilationStorage;
     class GraphRewriter;
+    class ProgramValueRefRange;
 
     struct InstructionOperandAllocation
     {
@@ -598,12 +599,23 @@ namespace cl::jit
     struct InstructionFamilyMetadata
     {
         static constexpr uint32_t NoSideExitArguments = UINT32_MAX;
+        static constexpr uint8_t NoAttributeSlot = UINT8_MAX;
+
+        template <typename Family>
+        static consteval uint8_t side_exit_region_slot_for()
+        {
+            if constexpr(requires { Family::AttributeIndex::side_exit_region; })
+                return Family::attribute_slot(
+                    Family::AttributeIndex::side_exit_region);
+            return NoAttributeSlot;
+        }
 
         IRLevelMask allowed_ir_levels;
         EffectProfile must_effects;
         EffectProfile may_effects;
         ResultDefinitionKind result_definition_kind;
         uint32_t side_exit_argument_start;
+        uint8_t side_exit_region_slot;
         uint8_t fixed_operand_count;
         uint8_t attribute_count;
         uint8_t inline_slot_count;
@@ -910,6 +922,15 @@ namespace cl::jit
             return has_effects(instruction_kind_metadata(kind()).must_effects,
                                EffectProfile::TerminateBlock);
         }
+
+        bool has_side_exit() const
+        {
+            return instruction_kind_metadata(kind()).side_exit_region_slot !=
+                   InstructionFamilyMetadata::NoAttributeSlot;
+        }
+
+        SideExitRegionId side_exit_region() const;
+        ProgramValueRefRange side_exit_arguments() const;
 
         uint32_t side_exit_argument_start() const
         {
@@ -1568,6 +1589,7 @@ namespace cl::jit
     class name##Instruction class_modifier : public Instruction                \
     {                                                                          \
     private:                                                                   \
+        friend struct InstructionFamilyMetadata;                               \
         enum class OperandIndex : size_t                                       \
         {                                                                      \
             operands(CL_JIT_DECLARE_OPERAND_INDEX,                             \

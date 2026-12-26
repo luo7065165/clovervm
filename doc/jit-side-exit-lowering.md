@@ -199,6 +199,14 @@ auxiliary structure, not a produced value. The matching side-exit arguments are
 a named operand range because they are genuine program-value sources of the
 owning instruction at its side-exit position.
 
+Generic consumers use [`Instruction::has_side_exit()`](../src/jit/instruction.h)
+to identify region owners, including owners with zero recovery arguments.
+For an owner, `side_exit_region()` reads the ID from the same attribute
+slot as the typed accessor. `side_exit_arguments()` returns the trailing
+program values. Consumers that need operand indices can start at
+`side_exit_argument_start()`. A Core instruction with a snapshot can
+have a side-exit effect before it owns a region.
+
 ## Snapshot Consumers
 
 `Snapshot` remains generic recovery/resume metadata. Not every Snapshot becomes

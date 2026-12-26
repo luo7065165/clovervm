@@ -218,28 +218,14 @@ namespace cl::jit
         side_exit_argument_constraints(Instruction instruction)
         {
             std::vector<ProgramValueUseConstraint> result;
-            uint32_t first_argument = instruction.side_exit_argument_start();
-            if(first_argument == InstructionFamilyMetadata::NoSideExitArguments)
-            {
+            if(!instruction.has_side_exit())
                 return result;
-            }
 
-            visit_operand_references(
-                instruction,
-                [&](uint32_t operand_index, OperandClass operand_class,
-                    ValueRepresentationRequirement, InstructionId) {
-                    if(operand_index < first_argument)
-                    {
-                        return;
-                    }
-                    if(operand_class != OperandClass::ProgramValue)
-                    {
-                        fatal("AArch64 side-exit argument is not a program "
-                              "value");
-                    }
-                    result.emplace_back(operand_index, AccessTiming::Late,
-                                        LocationRequirement::any_location());
-                });
+            const uint32_t first = instruction.side_exit_argument_start();
+            result.reserve(instruction.operand_count() - first);
+            for(uint32_t i = first; i < instruction.operand_count(); ++i)
+                result.emplace_back(i, AccessTiming::Late,
+                                    LocationRequirement::any_location());
             return result;
         }
     }  // namespace

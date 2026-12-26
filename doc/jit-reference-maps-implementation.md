@@ -17,7 +17,7 @@ changes actually need one another.
 | [3. Support fixed stack clobbers](#3-support-fixed-stack-clobbers) | 2 |
 | [4. Compute reference maps during publication](#4-compute-reference-maps-during-publication) | 2 |
 | [5. Carry maps between graphs](#5-carry-maps-between-graphs) | 4 |
-| [6. Support polls in MachineSSA and Machine](#6-support-polls-in-machinessa-and-machine) | 5 |
+| [6. Support polls in MachineSSA and Machine](#6-support-polls-in-machinessa-and-machine) | 5, [generic side-exit accessors](#generic-side-exit-accessors-before-6a) |
 | [7. Lower Core polls](#7-lower-core-polls) | 1, 6 |
 | [8. Lower native calls](#8-lower-native-calls) | 7 |
 | [9. Lower managed calls with register arguments](#9-lower-managed-calls-with-register-arguments) | 8 |
@@ -130,6 +130,15 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 - [x] Exercise transport with unused indices and empty maps. Check that
   materialization preserves populated synthetic maps on either side of
   an unused index. Step 6 supplies the first real owners.
+
+## Generic side-exit accessors before 6a
+
+- [x] Derive the side-exit region slot from the typed attribute layout in
+  [instruction metadata](../src/jit/instruction.h). Expose the region ID
+  and recovery arguments on generic instructions.
+- [x] Use the accessors in CFG verification, AArch64 transition binding
+  and allocation constraints. Compare generic and typed access across
+  all five families and cover an empty recovery range.
 
 ## 6. Support polls in MachineSSA and Machine
 

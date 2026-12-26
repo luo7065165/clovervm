@@ -37,6 +37,21 @@ namespace cl::jit
         return entry().slot(index);
     }
 
+    SideExitRegionId Instruction::side_exit_region() const
+    {
+        const uint8_t index =
+            instruction_kind_metadata(kind()).side_exit_region_slot;
+        assert(index != InstructionFamilyMetadata::NoAttributeSlot);
+        return SideExitRegionId(slot(index));
+    }
+
+    ProgramValueRefRange Instruction::side_exit_arguments() const
+    {
+        const uint32_t first = side_exit_argument_start();
+        assert(first != InstructionFamilyMetadata::NoSideExitArguments);
+        return ProgramValueRefRange(*this, first, operand_count() - first);
+    }
+
     Instruction::Slot Instruction::operand_word(size_t index) const
     {
         assert(index < operand_count());
@@ -53,9 +68,10 @@ namespace cl::jit
         InstructionFamilyMetadata make_instruction_family_metadata(
             IRLevelMask allowed_ir_levels, InstructionResultInfo result,
             EffectProfile must_effects, EffectProfile may_effects,
-            uint32_t side_exit_argument_start, uint8_t fixed_operand_count,
-            uint8_t attribute_count, uint8_t inline_slot_count,
-            bool has_variadic_operands, bool operands_are_indirect)
+            uint32_t side_exit_argument_start, uint8_t side_exit_region_slot,
+            uint8_t fixed_operand_count, uint8_t attribute_count,
+            uint8_t inline_slot_count, bool has_variadic_operands,
+            bool operands_are_indirect)
         {
             assert(inline_slot_count <= Instruction::InlineSlotCount);
             assert(has_effects(may_effects, must_effects));
@@ -65,6 +81,10 @@ namespace cl::jit
                    has_effects(must_effects, EffectProfile::ControlFlow));
             assert(!has_effects(may_effects, EffectProfile::TerminateBlock) ||
                    has_effects(may_effects, EffectProfile::ControlFlow));
+            assert((side_exit_region_slot !=
+                    InstructionFamilyMetadata::NoAttributeSlot) ==
+                   (side_exit_argument_start !=
+                    InstructionFamilyMetadata::NoSideExitArguments));
             assert(side_exit_argument_start ==
                        InstructionFamilyMetadata::NoSideExitArguments ||
                    (has_variadic_operands &&
@@ -74,6 +94,7 @@ namespace cl::jit
                     may_effects,
                     result.definition_kind,
                     side_exit_argument_start,
+                    side_exit_region_slot,
                     fixed_operand_count,
                     attribute_count,
                     inline_slot_count,
@@ -151,6 +172,8 @@ namespace cl::jit
             return make_instruction_family_metadata(                           \
                 ir_levels, result, (effects).must_effects,                     \
                 (effects).may_effects, side_exit_argument_start,               \
+                InstructionFamilyMetadata::side_exit_region_slot_for<          \
+                    name##Instruction>(),                                      \
                 fixed_operand_count, attribute_count, inline_slot_count,       \
                 has_variadic_operands, operands_are_indirect);                 \
         }
