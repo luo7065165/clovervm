@@ -320,19 +320,19 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 10e. Check the integrated Machine IR
 
-- [ ] Inspect a final Machine dump for both managed families, both native
+- [x] Inspect a final Machine dump for both managed families, both native
   families and polls. Verify a staged argument can supply a side-exit
   operand while retaining its outgoing area identity through Machine IR.
 
 ## Verification and stopping point
 
-- [ ] For each code change, run its focused checks and
+- [x] For each code change, run its focused checks and
   `ninja -C build-debug all check`. Exercise the specified fatal and
   recoverable failures in Release too.
-- [ ] For changes to the Lean model or fixture formats, run
+- [x] For changes to the Lean model or fixture formats, run
   `lake build` and `lake build CloverJIT.Audit` in `proofs/jit`, then the
   affected [differential suites](../proofs/jit/README.md#build).
-- [ ] Confirm existing executable paths still pass and no new poll or
+- [x] Confirm existing executable paths still pass and no new poll or
   collecting call produces executable code.
 
 Stop at Machine IR. [Executable integration](jit-reference-maps.md#executable-integration)

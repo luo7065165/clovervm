@@ -4156,6 +4156,75 @@ def replace_equal():
         }
     }  // namespace
 
+    TEST(AArch64Execution, ManagedCallsAndNativeCallsPrintTheirMachineRoots)
+    {
+        StackHeapRoot<JitCodeObject> plain_target =
+            test_support::make_compiled_target(test::compiler_thread());
+        StackHeapRoot<JitCodeObject> closure_target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        std::vector<TaggedValueRef> args;
+        for(size_t i = 0; i < 8; ++i)
+            args.emplace_back(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef incoming(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        const TaggedValueRef closure = args[1];
+        args.push_back(args.front());
+        builder.emplace_instruction<PollInstruction>(entry);
+        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, args, plain_target.get(), BytecodePCOffset{7});
+        builder.emplace_instruction<PollInstruction>(entry);
+        auto native = builder.emplace_instruction<NativeCallInstruction>(
+            entry, std::array{TaggedValueRef(plain)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value v) { return v; }));
+        auto helper = builder.emplace_instruction<NoSafepointCallInstruction>(
+            entry, std::array{TaggedValueRef(native), incoming},
+            erase_trusted_handler_target(test_trusted_binary_handler));
+        auto closed =
+            builder.emplace_instruction<ManagedClosureCallInstruction>(
+                entry, closure, std::array{TaggedValueRef(helper), incoming},
+                closure_target.get(), BytecodePCOffset{23});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(closed));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        const std::string dump = format_ir(machine, output.assignments);
+        SCOPED_TRACE(dump);
+        ASSERT_EQ(5u, machine.reference_map_count());
+        EXPECT_EQ(1u, output.outgoing_argument_slots);
+        // Check each stop in program order, leaving intervening copies free
+        // to use any legal register.
+        size_t next = 0;
+        for(const char *fragment:
+            {"poll_with_ref_map {reference_map_id = rm0 [x0, x1, x2, x3, "
+             "x4, x5, x6, x7, incoming_parameter(32)]}",
+             "managed_call_with_ref_map [",
+             "%0@outgoing_call_argument(0)] {compiled_target = jit0, "
+             "interpreter_return_pc_offset = 7, reference_map_id = rm1 "
+             "[spill_slot(-8), incoming_parameter(32)]}",
+             "poll_with_ref_map {reference_map_id = rm2 [spill_slot(-8), "
+             "incoming_parameter(32), x0]}",
+             "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
+             "reference_map_id = rm3 [spill_slot(-8), incoming_parameter(32)]}",
+             "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
+             "managed_closure_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
+             "{compiled_target = jit1, interpreter_return_pc_offset = 23, "
+             "reference_map_id = rm4 []}"})
+        {
+            next = dump.find(fragment, next);
+            ASSERT_NE(std::string::npos, next) << fragment;
+            next += std::strlen(fragment);
+        }
+    }
+
     TEST(AArch64Execution, ManagedCallArgumentStagedBeforePoll)
     {
         StackHeapRoot<JitCodeObject> target =
@@ -4203,6 +4272,11 @@ def replace_equal():
         EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
                   output.assignments.input(
                       guard, guard.side_exit_arguments_operand_index));
+        const std::string dump = format_ir(*output.graph, output.assignments);
+        EXPECT_NE(std::string::npos,
+                  dump.find("[%0@outgoing_call_argument(0)] {expected_class = "
+                            "smi, side_exit_region = sr0}"))
+            << dump;
         const auto instructions =
             output.graph->normal_entry_block()->instructions();
         auto poll = std::ranges::find(

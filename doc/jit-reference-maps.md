@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Not started |
+| Implementation | [Complete through Machine IR](jit-reference-maps-implementation.md). Executable integration is deferred. |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. The backend binds maps to machine PCs. The runtime walks frames and repairs roots. |
 | Validated against | `064e4b95` (2026-12-26), including the merged register allocator from [#322](https://github.com/runehol/clovervm/pull/322) |
@@ -369,9 +369,9 @@ reservation rules as both managed call forms.
 
 ### Stack areas
 
-Use the existing [StackLocationKind](../src/jit/physical_location.h) as
-the storage area. Rename `LocalOrTemporary` to `FrameHeader`. Locals and
-temporaries that need stack storage use spill slots.
+[StackLocationKind](../src/jit/physical_location.h) identifies the storage
+area. `FrameHeader` is reserved for header fields. Locals and temporaries
+that need stack storage use spill slots.
 
 | Area | AArch64 byte displacement | First cell |
 |---|---|---|
@@ -441,8 +441,9 @@ Only `OutgoingCallArgument` needs late resolution. Keep the existing
 FP-relative offsets of spills, header fields and incoming parameters.
 [Emission](../src/jit/aarch64_cfg_emitter.cpp) and
 [side-exit bindings](../src/jit/aarch64_transition.cpp) can use those
-displacements directly. Both kinds of reference map contain only
-FP-relative stack cells.
+displacements directly. Suspended call maps contain only FP-relative
+stack cells. Poll maps can also name staged outgoing arguments relative
+to the managed call-time SP.
 
 Keep outgoing offsets relative to the managed call-time SP throughout
 Machine IR, including inserted loads and stores. When adding executable
@@ -466,10 +467,10 @@ the final layout before constructing the side-exit binding. Passing its
 raw offset to the transition program would read from the wrong base.
 
 The [Lean storage law](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
-currently identifies equal-width stack cells by offset alone. Include
-the area in that comparison. [Frame layout](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
-must preserve the identity of a spill across typed accesses and the
-disjointness of distinct physical regions.
+requires equal-width accesses to the same stack location (area and byte
+offset) to identify the same storage. The [frame layout laws](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
+preserve spill identity across typed accesses and require spills to be
+disjoint from fixed cells used by the scan.
 
 ## Constructing maps
 
