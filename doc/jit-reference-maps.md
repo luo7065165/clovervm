@@ -248,9 +248,14 @@ the stop kind and the emitter supplies the PC.
 `GraphBuilder::machine_ssa(session)` can call `emplace_reference_map()`.
 It appends an empty map and returns its index. During a rewrite,
 [`RewriteContext::emplace_reference_map()`](../src/jit/graph_rewriter.h)
-stages an empty entry and returns the existing array size plus the number
-of previously staged entries. Check that the index fits the ID type.
-Append staged entries in order when committing the rewrite.
+requires a MachineSSA target, including during Core lowering. The context
+starts its count at the graph's map count. Each allocation returns the
+current count as an ID and increments the staged count. The builder and
+rewriter share the [ID capacity check](../src/jit/reference_map.h).
+
+On commit, grow the array to the staged count with empty entries. A no-op
+rewrite discards its staged IDs and leaves the graph's mutation generation
+unchanged.
 
 **MachineSSA rewrites.** In-place rewrites preserve the existing array.
 Retained instructions keep their IDs. New stops,

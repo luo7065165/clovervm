@@ -11,6 +11,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -658,6 +661,92 @@ namespace cl::jit
         EXPECT_TRUE(summary.ir_level_changed);
         EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         EXPECT_EQ(1u, graph->mutation_generation());
+    }
+
+    TEST(JitGraphRewriter, StagesReferenceMapsWhenLoweringToMachineSSA)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+
+        GraphRewriter rewriter(session, *graph);
+        rewriter.set_target_ir_level(IRLevel::MachineSSA);
+        std::vector<ReferenceMapId> ids;
+        rewriter.rewrite_instructions(
+            InstructionTraversal(),
+            [&](RewriteContext &context, const GraphQueries &, const Block &,
+                const Instruction &) {
+                ids.push_back(context.emplace_reference_map());
+                EXPECT_EQ(IRLevel::Core, graph->ir_level());
+                EXPECT_EQ(0u, graph->reference_map_count());
+                return RewriteResult::keep();
+            });
+
+        EXPECT_EQ((std::vector{ReferenceMapId(0), ReferenceMapId(1)}), ids);
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        for(ReferenceMapId id: ids)
+            EXPECT_TRUE(graph->reference_map(id).empty());
+    }
+
+    TEST(JitGraphRewriter, OnlyCommittedRewritesConsumeReferenceMapIds)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId unused = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+        GraphRewriter rewriter(session, *graph);
+        rewriter.rewrite_instructions(
+            InstructionTraversal(),
+            [](RewriteContext &context, const GraphQueries &, const Block &,
+               const Instruction &instruction) {
+                if(instruction.kind() == InstructionKind::Const)
+                    EXPECT_EQ(ReferenceMapId(1),
+                              context.emplace_reference_map());
+                return RewriteResult::keep();
+            });
+        EXPECT_EQ(0u, graph->mutation_generation());
+        EXPECT_EQ(1u, graph->reference_map_count());
+
+        for(uint32_t index: {1u, 2u})
+        {
+            rewriter.rewrite_instructions(
+                InstructionTraversal(),
+                [&](RewriteContext &context, const GraphQueries &,
+                    const Block &, const Instruction &instruction) {
+                    if(instruction.kind() != InstructionKind::Const)
+                        return RewriteResult::keep();
+                    EXPECT_EQ(ReferenceMapId(index),
+                              context.emplace_reference_map());
+                    EXPECT_EQ(index, graph->reference_map_count());
+                    return RewriteResult::replace(
+                        context.make_instruction<ConstInstruction>(
+                            Value::True()));
+                });
+            EXPECT_EQ(index, graph->mutation_generation());
+            ASSERT_EQ(index + 1, graph->reference_map_count());
+            EXPECT_TRUE(graph->reference_map(unused).empty());
+            EXPECT_TRUE(graph->reference_map(ReferenceMapId(index)).empty());
+        }
+    }
+
+    TEST(JitGraphRewriter, ChecksReferenceMapIdCapacity)
+    {
+        constexpr size_t last = std::numeric_limits<uint32_t>::max();
+        EXPECT_EQ(last, next_reference_map_id(last).value());
+        if constexpr(sizeof(size_t) > sizeof(uint32_t))
+            EXPECT_DEATH((void)next_reference_map_id(last + 1),
+                         "too many JIT reference maps");
     }
 
     TEST(JitGraphRewriter, CompactsBlockParametersAndIncomingArguments)

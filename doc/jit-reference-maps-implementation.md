@@ -119,14 +119,16 @@ ABI. Step 3 can land any time after step 2 and before step 10.
   takes ownership of the complete array at construction.
 - [x] Test graph-local IDs and independent map contents within one session.
   Reject appending maps through Core and Machine builders.
-- [ ] Stage new IDs in [`RewriteContext`](../src/jit/graph_rewriter.h).
+- [x] Stage new IDs in [`RewriteContext`](../src/jit/graph_rewriter.h).
   Check index capacity, append on commit and preserve existing indices
   across rewrites. Never recycle holes.
+- [x] Test staged allocation during lowering and MachineSSA rewrites,
+  unused indices, no-op rewrites and ID capacity.
 - [ ] Pass the source map count to publication. Move the completed array
   through [`RegisterAllocation`](../src/jit/regalloc/allocator.h) into the
   Machine graph before `GraphBuilder::finalize()`. Keep MachineSSA unchanged.
-- [ ] Test rewrite allocation and unused entries. Exercise transport with
-  unused indices and empty maps. Step 6 supplies the first real owners.
+- [ ] Exercise transport with unused indices and empty maps. Step 6
+  supplies the first real owners.
 
 ## 6. Support polls in MachineSSA and Machine
 

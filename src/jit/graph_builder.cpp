@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <limits>
 
 namespace cl::jit
 {
@@ -40,9 +39,7 @@ namespace cl::jit
         if(graph_->ir_level() != IRLevel::MachineSSA)
             fatal("only MachineSSA builders can append JIT reference maps");
         auto &maps = graph_->reference_maps_;
-        if(maps.size() > std::numeric_limits<uint32_t>::max())
-            fatal("too many JIT reference maps");
-        const ReferenceMapId id(static_cast<uint32_t>(maps.size()));
+        const ReferenceMapId id = next_reference_map_id(maps.size());
         maps.emplace_back();
         return id;
     }
