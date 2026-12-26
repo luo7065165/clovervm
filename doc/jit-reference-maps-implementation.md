@@ -94,18 +94,18 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 4. Compute reference maps during publication
 
-- [ ] Define the IR-owned `ReferenceMap` as a vector of `PhysicalLocation`
+- [x] Define the IR-owned `ReferenceMap` as a vector of `PhysicalLocation`
   and `ReferenceMapId` as its dense index. Keep `ReferenceMapSite` in
   the allocator with an Early position and ID.
-- [ ] Extend [`publish`](../src/jit/regalloc/publication.cpp) to take a
+- [x] Extend [`publish`](../src/jit/regalloc/publication.cpp) to take a
   position-ordered span of sites and the map count. Add the map array
   to `RegisterAllocationPlan`. Update all callers and structured bindings.
   Graphs without stops pass an empty span and zero count at this step.
-- [ ] Fill maps in the existing final-slice loop. Apply the
+- [x] Fill maps in the existing final-slice loop. Apply the
   [single-interval rule](jit-reference-maps.md#one-rule-for-both-kinds-of-stop)
   before visiting occurrences. Skip structural header cells, preserve
   other live copies and leave unused indices empty.
-- [ ] In [publication tests](../tests/test_jit_allocation_publication.cpp),
+- [x] In [publication tests](../tests/test_jit_allocation_publication.cpp),
   supply synthetic sites directly. Compare against an independent
   site-first calculation for reordered IDs, holes, touching intervals,
   transfer-only spills, reused storage and live tagged copies.
