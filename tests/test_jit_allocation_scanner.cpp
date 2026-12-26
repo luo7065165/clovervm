@@ -270,7 +270,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationDriver, PublishesStraightLineCodeWithoutTransfers)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -296,7 +296,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationDriver, ReportsUnsatisfiableEntryConstraints)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto first =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -322,7 +322,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, DistinguishesBothArmsAtSharedJoin)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *join = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -432,7 +432,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, RecordsForwardAndBackedgeEndpointsInScanOrder)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         builder.set_loop_depth(loop, 1);
@@ -502,7 +502,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, EdgeMatchingPreservesSameAsInputConnections)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *next_block = builder.emplace_block();
         builder.set_loop_depth(entry, 2);
@@ -554,7 +554,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, ParameterRangesRetainTheirAllocationType)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_parameter<ParameterPointerInstruction>(entry);
@@ -586,7 +586,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, AppendsRepeatedOperandsInPhaseOrder)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto op = builder.emplace_instruction<AndSMIInstruction>(
@@ -629,7 +629,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, GuardAliasesInputAndKeepsLateRecoveryReads)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto captured = builder.make_instruction<ParameterInstruction>();
@@ -703,7 +703,7 @@ namespace cl::jit::regalloc
         CodeObject *code = context.compile_file(L"pass\n");
         code->function_signature.n_parameters = 1;
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code));
         Block *entry = builder.emplace_block();
         const auto argument =
@@ -765,7 +765,7 @@ namespace cl::jit::regalloc
     {
         using Requirement = cl::jit::LocationRequirement;
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -824,7 +824,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScannerValidation, RejectsInvalidClobberLocations)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -848,7 +848,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, RepeatedCallArgumentsPrecedeClobbers)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(a), TaggedValueRef(a)};
@@ -996,7 +996,7 @@ namespace cl::jit::regalloc
         void check_trusted_call_spill(LiveThrough live)
         {
             CompilationSession session{cl::test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             const auto argument =
                 builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1093,7 +1093,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, SpillsUnboxedValueAcrossTrustedCall)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto p = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto q = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1120,7 +1120,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, TemporariesCoverBothPhasesWithoutAResult)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto ret = builder.emplace_instruction<BareReturnInstruction>(
@@ -1178,7 +1178,7 @@ namespace cl::jit::regalloc
         void check_reused_input(ReusedInput scenario)
         {
             CompilationSession session{cl::test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             const auto a =
                 builder.emplace_parameter<ParameterInstruction>(entry);

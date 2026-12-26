@@ -62,7 +62,7 @@ namespace cl::jit
     TEST(JitAllocationDriver, LoadsBothPointerArgumentsBeforeReturn)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
@@ -135,7 +135,7 @@ namespace cl::jit
     TEST(JitAllocationDriver, RebuiltBranchUsesOriginalOperandAndTemporary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         auto *entry = builder.emplace_block();
         auto *target = builder.emplace_block();
         auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -176,7 +176,7 @@ namespace cl::jit
     TEST(JitAllocationDriver, SameRecoveryArgumentMovesBetweenExitOwners)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         auto *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto region = recovery_region(builder);
@@ -216,7 +216,7 @@ namespace cl::jit
     TEST(JitAllocationDriver, ForwardedDefinitionAcrossTwoSplits)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto region = recovery_region(builder);
@@ -257,7 +257,7 @@ namespace cl::jit
          LocationIndependentSideExitUseStaysInFixedStackLocation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_parameter<ParameterInstruction>(entry);

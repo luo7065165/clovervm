@@ -272,7 +272,7 @@ namespace cl::jit::differential
         };
         auto build = [&](std::initializer_list<Move> before,
                          std::initializer_list<Move> terminal) {
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             Block *block = builder.emplace_block();
             builder.append_parameter(
                 block, source->parameter_at(0).as<ParameterInstruction>());
@@ -362,7 +362,7 @@ namespace cl::jit::differential
         auto parameter = source->parameter_at(0).as<ParameterInstruction>();
         auto constant = source->instruction_at(0).as<ConstInstruction>();
         auto check = [&](std::vector<ProgramValueRef> arguments) {
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             Block *block = builder.emplace_block();
             builder.append_parameter(block, parameter);
             builder.append_instruction(block, constant);
@@ -391,7 +391,7 @@ namespace cl::jit::differential
 
         auto *source = input.graph->blocks()[0];
         auto constant = source->instruction_at(0).as<ConstInstruction>();
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         auto *block = builder.emplace_block();
         builder.append_parameter(
             block, source->parameter_at(0).as<ParameterInstruction>());

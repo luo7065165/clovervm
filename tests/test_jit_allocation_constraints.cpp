@@ -215,7 +215,7 @@ namespace cl::jit
          AcceptsFixedStackValuesButRequiresRegisterTemporaries)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
         MovInstruction move = builder.make_instruction<MovInstruction>(source);
         LocationRequirement outgoing =
@@ -250,7 +250,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, ValidatesFixedInstructionShape)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef lhs(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef rhs(builder.make_instruction<ParameterInstruction>());
         SnapshotRef snapshot = make_empty_snapshot(builder);
@@ -275,7 +275,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, ValidatesVariadicInstructionShape)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef callable(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
@@ -299,7 +299,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, AcceptsVirtualSnapshotWithoutDirectUses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef tagged(builder.make_instruction<ParameterInstruction>());
         F64Ref f64(builder.make_instruction<ParameterF64Instruction>());
         std::array<ProgramValueRef, 2> captures = {tagged, f64};
@@ -331,7 +331,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, MapsValueRepresentationsToRegisterClasses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         F64Ref lhs(builder.make_instruction<ParameterF64Instruction>());
         F64Ref rhs(builder.make_instruction<ParameterF64Instruction>());
         AddF64Instruction add =
@@ -375,7 +375,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, AcceptsDefaultsAndRejectsInvalidOverrides)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef lhs(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef rhs(builder.make_instruction<ParameterInstruction>());
         SnapshotRef snapshot = make_empty_snapshot(builder);
@@ -421,7 +421,7 @@ namespace cl::jit
             "temporary cannot have a SameAsInput");
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         F64Ref source(builder.make_instruction<ParameterF64Instruction>());
         BoxF64Instruction box =
             builder.make_instruction<BoxF64Instruction>(source);
@@ -442,7 +442,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, StackClobberReservesOnlyItsCellAtLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
         MovInstruction move = builder.make_instruction<MovInstruction>(source);
         const auto outgoing = PhysicalLocation::stack(
@@ -476,7 +476,7 @@ namespace cl::jit
     TEST(JitAllocationConstraints, ValidatesClobberCollisions)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
         MovInstruction move = builder.make_instruction<MovInstruction>(source);
         const std::vector<Clobber> x0_clobber{

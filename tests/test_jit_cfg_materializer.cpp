@@ -107,7 +107,7 @@ namespace cl::jit
         test::VmTestContext context;
         auto *code = context.compile_file(L"pass");
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code));
         auto *entry = builder.emplace_block();
         auto *handler = builder.emplace_block();
@@ -163,7 +163,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, TerminalOnlyCombinesEntryAndBefore)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         auto ret = builder.emplace_instruction<BareReturnInstruction>(
@@ -207,7 +207,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, ProjectsBothScratchPairsBeforeOriginals)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         auto *entry = builder.emplace_block();
         auto value =
             builder.emplace_instruction<ConstInstruction>(entry, Value::True());
@@ -258,7 +258,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, RoutesEqualTargetsAndBackedgeInSourceArmOrder)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         auto *entry = builder.emplace_block();
         auto *loop = builder.emplace_block();
         builder.set_loop_depth(entry, 2);
@@ -379,7 +379,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, JumpSeparatesBeforeFromBothEdgeClasses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         BlockEdge *edge = builder.make_block_edge(entry, target);
@@ -419,7 +419,7 @@ namespace cl::jit
     {
         using enum AllocationType;
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const ConstInstruction value =
             builder.emplace_instruction<ConstInstruction>(entry, Value::True());
@@ -464,7 +464,7 @@ namespace cl::jit
     {
         using enum AllocationType;
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         const ParameterInstruction condition =
@@ -525,7 +525,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, SplitMayLoadButCannotOverwriteFrameHeader)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto code =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -564,7 +564,7 @@ namespace cl::jit
         };
         auto materialize_join = [](Input input) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             Block *join = builder.emplace_block();
             const auto code =
@@ -612,7 +612,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, RejectsUnrepresentableMachineCopyWidths)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -636,7 +636,7 @@ namespace cl::jit
     TEST(JitCfgMaterializer, RejectsUnsupportedWidthsBeforeCancellation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         BlockEdge *edge = builder.make_block_edge(entry, target);
