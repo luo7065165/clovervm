@@ -240,6 +240,15 @@ namespace cl::jit::regalloc
     LiveRangeScanner::scan_instruction(Instruction instruction,
                                        Position position)
     {
+        // A poll has no operand or result occurrences.
+        if(instruction.may_enter_safepoint())
+        {
+            const ReferenceMapId id = instruction.reference_map_id();
+            if(id.value() >= graph_.reference_map_count())
+                fatal("invalid JIT reference map ID");
+            result_.reference_map_sites.push_back({position, id});
+        }
+
         const auto *override = take_override(instruction.id());
         if(instruction.kind() == InstructionKind::Snapshot)
             return Status::ok();

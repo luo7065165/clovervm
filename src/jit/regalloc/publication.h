@@ -3,6 +3,7 @@
 
 #include "jit/reference_map.h"
 #include "jit/regalloc/problem.h"
+#include "jit/regalloc/reference_map_site.h"
 #include "jit/transfer_schedule.h"
 
 #include <absl/container/btree_map.h>
@@ -26,12 +27,6 @@ namespace cl::jit::regalloc
         absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
     };
 
-    struct ReferenceMapSite
-    {
-        Position position;
-        ReferenceMapId id;
-    };
-
     struct RegisterAllocationPlan
     {
         OccurrenceAssignments occurrence_assignments;
@@ -39,8 +34,9 @@ namespace cl::jit::regalloc
         std::vector<ReferenceMap> reference_maps;
     };
 
-    // Requires a complete assignment and sites ordered by Early position.
-    // The map count includes unused IDs. The publication owns its tables.
+    // Requires a complete assignment and in-range sites ordered by Early
+    // position. The map count includes unused IDs. The publication owns its
+    // tables.
     RegisterAllocationPlan publish(const PackedProblem &problem,
                                    const AllocationState &state,
                                    std::span<const ReferenceMapSite> sites,

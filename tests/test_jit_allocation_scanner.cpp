@@ -5,6 +5,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/graph_rewriter.h"
 #include "jit/regalloc/allocator.h"
 #include "jit/regalloc/allocator_internal.h"
 #include "jit/regalloc/packing.h"
@@ -199,7 +200,8 @@ namespace cl::jit::regalloc
                                     const AssignedProblem &assigned_problem,
                                     const OccurrenceAssignments &locations)
         {
-            const auto &[problem, state] = assigned_problem;
+            const auto &problem = assigned_problem.problem;
+            const auto &state = assigned_problem.state;
 
             absl::flat_hash_map<Anchor, AllocationType> types;
             for(const LiveRange &range: scan.live_ranges)
@@ -256,7 +258,8 @@ namespace cl::jit::regalloc
             check_round_trip(constraints.target(), scanned);
             const auto assigned_problem = assign_registers(graph, constraints);
             ASSERT_TRUE(assigned_problem);
-            const auto &[problem, state] = assigned_problem.value();
+            const auto &problem = assigned_problem.value().problem;
+            const auto &state = assigned_problem.value().state;
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
             auto publication = test::publish_and_check(problem, state);
@@ -266,6 +269,109 @@ namespace cl::jit::regalloc
                                      std::move(publication.transfer_plan));
         }
     }  // namespace
+
+    TEST(JitAllocationScanner, PublishesOperandFreePollsInPositionOrder)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId empty = builder.emplace_reference_map();
+        const ReferenceMapId unused = builder.emplace_reference_map();
+        const ReferenceMapId live = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, live);
+        auto unboxed = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(value));
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, empty);
+        auto boxed = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(unboxed));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(boxed));
+        const auto &graph = *builder.finalize();
+        const AllocationConstraints constraints(test::target, {});
+        const auto scanned = scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(scanned);
+        const auto &sites = scanned.value().reference_map_sites;
+        ASSERT_EQ(2u, sites.size());
+        EXPECT_EQ(2u, sites[0].position);
+        EXPECT_EQ(live, sites[0].id);
+        EXPECT_EQ(6u, sites[1].position);
+        EXPECT_EQ(empty, sites[1].id);
+        ASSERT_TRUE(check_scan(graph, constraints, scanned.value().scan));
+        check_allocation(graph, constraints, scanned.value());
+
+        // Only the unboxed double survives the second poll.
+        auto result = allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &output = result.value();
+        ASSERT_EQ(3u, output.graph->reference_map_count());
+        const auto roots = output.graph->reference_map(live);
+        ASSERT_EQ(1u, roots.size());
+        EXPECT_EQ(output.assignments.result(value.id()), roots.front());
+        EXPECT_TRUE(output.graph->reference_map(empty).empty());
+        EXPECT_TRUE(output.graph->reference_map(unused).empty());
+        EXPECT_TRUE(graph.reference_map(live).empty());
+    }
+
+    TEST(JitAllocationDriver, RemovingAllPollsLeavesOnlyUnusedMaps)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        const ReferenceMapId id = builder.emplace_reference_map();
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, id);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto &graph = *builder.finalize();
+        GraphRewriter rewriter(session, graph);
+        rewriter.rewrite_instructions(
+            InstructionTraversal(),
+            [](RewriteContext &, const GraphQueries &, const Block &,
+               const Instruction &instruction) {
+                return instruction.has_reference_map() ? RewriteResult::erase()
+                                                       : RewriteResult::keep();
+            });
+        const AllocationConstraints constraints(test::target, {});
+        const auto scanned = scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(scanned);
+        EXPECT_TRUE(scanned.value().reference_map_sites.empty());
+        auto result = allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(result);
+        ASSERT_EQ(1u, result.value().graph->reference_map_count());
+        EXPECT_TRUE(result.value().graph->reference_map(id).empty());
+    }
+
+#ifdef NDEBUG
+    // Debug verifies the graph at rewrite commit. Release must catch a
+    // malformed rewrite in the scanner even when no value spans the poll.
+    TEST(JitAllocationScannerValidation, RejectsInvalidMapIdBeforePublication)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto &graph = *builder.finalize();
+        struct InsertInvalidPoll
+        {
+            RewriteInsertion at_block_entry(RewriteContext &context,
+                                            const GraphQueries &, const Block &)
+            {
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollWithRefMapInstruction>(
+                        ReferenceMapId(0))});
+            }
+        } insert;
+        GraphRewriter rewriter(session, graph);
+        rewriter.rewrite_instructions(InstructionTraversal(), insert);
+        const AllocationConstraints constraints(test::target, {});
+        EXPECT_DEATH((void)scan_live_ranges(graph, constraints),
+                     "invalid JIT reference map ID");
+    }
+#endif
 
     TEST(JitAllocationDriver, PublishesStraightLineCodeWithoutTransfers)
     {
@@ -917,7 +1023,8 @@ namespace cl::jit::regalloc
 
             const auto assigned_problem = assign_registers(graph, constraints);
             ASSERT_TRUE(assigned_problem);
-            const auto &[problem, state] = assigned_problem.value();
+            const auto &problem = assigned_problem.value().problem;
+            const auto &state = assigned_problem.value().state;
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
 

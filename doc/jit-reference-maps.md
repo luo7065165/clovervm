@@ -497,8 +497,12 @@ struct ReferenceMapSite
 };
 ```
 
-Add `std::vector<ReferenceMapSite>` to [`ScanResult`](../src/jit/regalloc/live_range_scanner.h).
-Move it through [`AssignedProblem`](../src/jit/regalloc/allocator_internal.h)
+The scanner checks each ID against the source graph's map count before
+recording the [site](../src/jit/regalloc/reference_map_site.h), even if
+the poll has no roots. Publication asserts this precondition in Debug.
+
+[`ScanResult`](../src/jit/regalloc/live_range_scanner.h) owns the site
+vector. Move it through [`AssignedProblem`](../src/jit/regalloc/allocator_internal.h)
 alongside the packed problem and assignment state. Packing, splitting and
 placement never consult it. The vector is already sorted by position. A
 rewrite can reorder or remove stops, so neither the ID order nor the array

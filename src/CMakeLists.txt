@@ -218,6 +218,7 @@ add_library(libclovervm_objects OBJECT
     jit/regalloc/problem.h
     jit/regalloc/publication.cpp
     jit/regalloc/publication.h
+    jit/regalloc/reference_map_site.h
     jit/regalloc/priority.cpp
     jit/regalloc/priority.h
     jit/regalloc/placement_search.cpp

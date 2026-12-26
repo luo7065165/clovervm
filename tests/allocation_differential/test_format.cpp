@@ -69,7 +69,7 @@ namespace cl::jit::regalloc::differential
         input["live_ranges"][1]["occurrences"][0]["requirement"] =
             "any_location_prefer_register";
         const Problem p = parse_problem(input.dump());
-        ScanResult result{p.scan, p.frequencies};
+        ScanResult result{p.scan, p.frequencies, {}};
         auto &occurrences = result.scan.live_ranges.front().occurrences;
         occurrences.front().requirement =
             LocationRequirement::fixed(PhysicalLocation::stack(

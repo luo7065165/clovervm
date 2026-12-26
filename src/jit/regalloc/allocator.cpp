@@ -15,7 +15,7 @@ namespace cl::jit::regalloc
     {
         using AssignRegistersResult =
             Result<AssignedProblem, RegisterAllocationError>;
-        auto [scan, frequencies] =
+        auto [scan, frequencies, reference_map_sites] =
             CL_TRY(regalloc::scan_live_ranges(graph, constraints));
         const AllocationTarget &target = constraints.target();
         order_connections_for_packing(scan);
@@ -27,7 +27,8 @@ namespace cl::jit::regalloc
         {
             case AssignmentStatus::Complete:
                 return AssignRegistersResult::ok(
-                    {std::move(problem), std::move(state)});
+                    {std::move(problem), std::move(state),
+                     std::move(reference_map_sites)});
             case AssignmentStatus::Blocked:
                 return AssignRegistersResult::error(
                     RegisterAllocationError::UnsatisfiableRegisterConstraints);
@@ -44,9 +45,9 @@ namespace cl::jit::regalloc
     {
         AssignedProblem assigned_problem =
             CL_TRY(assign_registers(graph, constraints));
-        RegisterAllocationPlan plan =
-            publish(assigned_problem.problem, assigned_problem.state, {},
-                    graph.reference_map_count());
+        RegisterAllocationPlan plan = publish(
+            assigned_problem.problem, assigned_problem.state,
+            assigned_problem.reference_map_sites, graph.reference_map_count());
         return Result<RegisterAllocation, RegisterAllocationError>::ok(
             {std::move(plan.occurrence_assignments),
              RegisterTransferSchedule::attach_transfers(

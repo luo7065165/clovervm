@@ -252,7 +252,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationState, ManagedFrameExtentCountsValueSlotsAndPadding)
     {
         using enum AllocationType;
-        AssignedProblem assigned{{}, AllocationState(0)};
+        AssignedProblem assigned{{}, AllocationState(0), {}};
         SpillRegion &region = assigned.state.spill_region;
         EXPECT_EQ(0u, assigned.managed_frame_spill_extent());
 
@@ -272,7 +272,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationState, ManagedFrameExtentAtLowestByteOffset)
     {
         constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
-        AssignedProblem assigned{{}, AllocationState(lowest)};
+        AssignedProblem assigned{{}, AllocationState(lowest), {}};
         EXPECT_EQ(268435456u, assigned.managed_frame_spill_extent());
     }
 

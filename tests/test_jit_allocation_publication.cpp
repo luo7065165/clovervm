@@ -172,15 +172,6 @@ namespace cl::jit::regalloc
         EXPECT_EQ(std::vector{incoming}, maps[1].locations);
     }
 
-    TEST(JitAllocationPublication, InvalidReferenceMapIdWithNoRoots)
-    {
-        const auto problem = prepare({{}, {}});
-        const auto state = initial_allocation_state(test::target, problem, 0);
-        const ReferenceMapSite sites[] = {{2, ReferenceMapId(1)}};
-        EXPECT_DEATH((void)publish(problem, state, sites, 1),
-                     "invalid JIT reference map ID");
-    }
-
     TEST(JitAllocationPublication, RepeatedReceiversReadOneIncomingRegister)
     {
         const InstructionId call(1);

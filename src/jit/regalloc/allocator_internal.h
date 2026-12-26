@@ -3,12 +3,14 @@
 
 #include "jit/regalloc/allocation_state.h"
 #include "jit/regalloc/packing.h"
+#include "jit/regalloc/reference_map_site.h"
 #include "jit/register_allocation_error.h"
 #include "object_model/value.h"
 #include "util/result.h"
 
 #include <cassert>
 #include <cstdint>
+#include <vector>
 
 namespace cl::jit
 {
@@ -18,11 +20,13 @@ namespace cl::jit
 
 namespace cl::jit::regalloc
 {
-    // Internal to the driver and its tests. Publication borrows both fields.
+    // Internal to the driver and its tests. Publication borrows all three
+    // fields.
     struct AssignedProblem
     {
         PackedProblem problem;
         AllocationState state;
+        std::vector<ReferenceMapSite> reference_map_sites;
 
         // Value slots below FP, including alignment padding. Widen before
         // negating because the lowest valid byte offset is INT32_MIN.

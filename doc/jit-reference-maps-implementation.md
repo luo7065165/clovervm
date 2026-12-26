@@ -142,22 +142,39 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 6. Support polls in MachineSSA and Machine
 
+### 6a. Represent polls and map IDs
+
 - [x] Add `EffectProfile::MayEnterSafepoint`, the map ID attribute and
   `PollWithRefMap` at both machine levels in [instruction definitions](../src/jit/instruction.def).
   Cover typed and generic accessors, attribute storage, decoding and
   ID printing. Check that reconstruction preserves the ID and that a
   rewrite adding a second poll assigns it a fresh ID.
-- [ ] Record one site per instruction carrying the effect during scanning,
-  even for operand-free polls. Check IDs before indexing in Release and
-  Debug. Move sites through `ScanResult` and `AssignedProblem` to publication.
-- [ ] Give polls no register or stack clobbers. Account for the slow path
-  in [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
-  Reject executable emission of unsupported mapped instructions in both builds.
+
+### 6b. Verify and print reference maps
+
 - [x] Extend the [CFG verifier](../src/jit/cfg_verifier.cpp) to check effect
   and ID agreement, unique in-range owners, empty MachineSSA maps and
   legal, distinct Machine locations. Reject safepoints in side-exit regions.
   Print Machine roots alongside the ID and ignore unused Machine maps,
   including populated entries.
+
+### 6c. Connect scanning to publication
+
+- [x] Record one site per instruction carrying the effect during scanning,
+  even for operand-free polls. Check IDs before indexing in Release and
+  Debug. Move sites through `ScanResult` and `AssignedProblem` to publication.
+  Assert the bounds in publication.
+- [x] Check position order with reordered IDs, live tagged values, an
+  unboxed value across an empty poll and removal of all polls.
+
+### 6d. Support polls in the AArch64 backend through Machine IR
+
+- [ ] Give polls no register or stack clobbers. Account for the slow path
+  in [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
+  Reject executable emission of unsupported mapped instructions in both builds.
+
+### 6e. Test control flow and relocation
+
 - [ ] Build MachineSSA directly. Clone, remove and reorder polls. Check a
   surviving empty map, an invalid ID with zero roots and a graph with all
   polls removed. Simulate relocation through a register swap, a join,

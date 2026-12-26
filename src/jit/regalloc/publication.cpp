@@ -3,7 +3,6 @@
 #include "jit/regalloc/allocation_state.h"
 #include "jit/regalloc/packing.h"
 #include "jit/transfer_storage.h"
-#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <cassert>
@@ -69,12 +68,11 @@ namespace cl::jit::regalloc
 
         RegisterAllocationPlan result;
         result.reference_maps.resize(reference_map_count);
-        for(const ReferenceMapSite &site: sites)
-        {
-            assert(site.position == early(site.position));
-            if(site.id.value() >= reference_map_count)
-                fatal("invalid JIT reference map ID");
-        }
+        assert(std::ranges::all_of(
+            sites, [reference_map_count](const ReferenceMapSite &site) {
+                return site.position == early(site.position) &&
+                       site.id.value() < reference_map_count;
+            }));
         result.occurrence_assignments.reserve(count);
         for(const BundlePartition &partition: state.bundle_partitions)
         {
