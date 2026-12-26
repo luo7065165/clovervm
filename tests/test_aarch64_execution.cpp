@@ -529,7 +529,7 @@ def delete_equality():
     TEST(AArch64Execution, OmitsUnconditionalBranchToFallthroughBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         ParameterInstruction input =
@@ -560,7 +560,7 @@ def delete_equality():
     TEST(AArch64Execution, MaterializesUninitializedAsNotPresent)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         UninitializedInstruction value =
             builder.emplace_instruction<UninitializedInstruction>(entry);
@@ -585,7 +585,7 @@ def delete_equality():
     {
         auto execute = []<typename Operation>(Value lhs, Value rhs) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             Block *entry = builder.emplace_block();
             ParameterInstruction lhs_parameter =
                 builder.emplace_parameter<ParameterInstruction>(entry);
@@ -631,7 +631,7 @@ def delete_equality():
     {
         auto execute = []<typename Comparison>(double lhs, double rhs) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             Block *entry = builder.emplace_block();
             ParameterF64Instruction lhs_parameter =
                 builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -709,7 +709,7 @@ def delete_equality():
             context.thread(), context.thread()->make_object_value<Float>(3.5));
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs_parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -773,7 +773,7 @@ def delete_equality():
     TEST(AArch64Execution, LoadsStackMappedBoxF64ArgumentIntoD0)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -816,7 +816,7 @@ def delete_equality():
         for(uint64_t bits: values)
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
             Block *entry = builder.emplace_block();
             ConstF64Instruction constant =
@@ -882,7 +882,7 @@ def delete_equality():
     TEST(AArch64Execution, FusesF64ComparisonWithBranch)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *if_true = builder.emplace_block();
         Block *if_false = builder.emplace_block();
@@ -944,7 +944,7 @@ def delete_equality():
         {
             SCOPED_TRACE(static_cast<int>(fallthrough));
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             Block *entry = builder.emplace_block();
             Block *if_true = builder.emplace_block();
             Block *if_false = builder.emplace_block();
@@ -1035,7 +1035,7 @@ def delete_equality():
     TEST(AArch64Execution, MachineFallsThroughBothSidesOfCopyHelper)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1086,7 +1086,7 @@ def delete_equality():
     TEST(AArch64Execution, PreservesLoopBackedgeAndExceptionEntryInLayout)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *handler = builder.emplace_block();
         Block *body = builder.emplace_block();
@@ -1145,7 +1145,7 @@ def delete_equality():
     TEST(AArch64Execution, ExitSplitOverwritesConditionOnlyAfterBranch)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1207,7 +1207,7 @@ def delete_equality():
     TEST(AArch64Execution, DuplicatesDifferentInputsOnArmsWithSharedTarget)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1271,7 +1271,7 @@ def delete_equality():
     TEST(AArch64Execution, EmitsAllocationCreatedEdgeTransferBlock)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         ParameterInstruction input =
@@ -1353,7 +1353,7 @@ def delete_equality():
 
         auto execute_guard = [&](TaggedValueClass expected_class, Value input) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction parameter =
@@ -1450,7 +1450,7 @@ def delete_equality():
         auto execute_guard = [&](ShapeGuardWithSideExitSubkind subkind,
                                  Value input) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction parameter =
@@ -1538,7 +1538,7 @@ def delete_equality():
             ValidityCellDependencyMutability::Mutable);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
@@ -1603,7 +1603,7 @@ def delete_equality():
 
         auto make_guarded_function = [&](TaggedValueClass expected_class) {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction lhs =
@@ -1729,7 +1729,7 @@ def delete_equality():
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
@@ -1797,7 +1797,7 @@ def delete_equality():
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
@@ -1865,7 +1865,7 @@ def delete_equality():
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
@@ -3470,7 +3470,7 @@ def replace_equal():
         CodeObject *code = context.compile_file(L"pass\n");
         code->function_signature.n_parameters = 1;
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code));
         Block *entry = builder.emplace_block();
         auto argument = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3510,7 +3510,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsExplicitMachineCopiesWithoutAssignments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
@@ -3560,7 +3560,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsManagedFrameRelativeStackTransfers)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3600,7 +3600,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsF64ArithmeticAndStackTransfers)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         ParameterInstruction return_value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3666,7 +3666,7 @@ def replace_equal():
     TEST(AArch64Execution, EmitsManagedFrameLinkRegisterPreservation)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         ParameterInstruction result =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3698,7 +3698,7 @@ def replace_equal():
         test::VmTestContext context;
         ThreadState::ActivationScope activation_scope(context.thread());
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -3750,7 +3750,7 @@ def replace_equal():
         BytecodeStateOrder state_order(*code_object);
 
         auto build_graph = [&](CompilationSession &session) {
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             ParameterInstruction input =
@@ -3884,7 +3884,7 @@ def replace_equal():
             bool saw_machine = false;
         };
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_instruction<BareReturnInstruction>(
@@ -3929,7 +3929,7 @@ def replace_equal():
             bool saw_call = false;
         };
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(input), TaggedValueRef(input)};
@@ -3962,7 +3962,7 @@ def replace_equal():
         {
             SCOPED_TRACE(static_cast<int>(use));
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
             auto rhs = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -4101,7 +4101,7 @@ def replace_equal():
     TEST(AArch64Execution, MachineComparisonUsesMovedInputsAndTemporary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
         auto rhs = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -4162,7 +4162,7 @@ def replace_equal():
     TEST(AArch64Execution, RejectsUnencodableFloatSpill)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         // The first eight-byte slot beyond the signed nine-bit offset.
         builder.emplace_instruction<RegisterStoreStackInstruction>(
@@ -4356,7 +4356,7 @@ subtract(5.0, 2.0)
         ThreadState::ActivationScope activation_scope(context.thread());
         CodeObject *code_object = context.compile_file(L"pass\n");
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_instruction<ConstF64Instruction>(
@@ -4410,7 +4410,7 @@ subtract(5.0, 2.0)
         CodeObject *code_object = context.compile_file(L"pass\n");
         code_object->function_signature.n_parameters = 2;
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs_parameter =
@@ -4588,7 +4588,7 @@ subtract(5.0, 2.0)
 
         constexpr uint64_t NegativeZeroBits = 0x8000000000000000;
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         auto constant = builder.emplace_instruction<ConstF64Instruction>(

@@ -108,7 +108,7 @@ namespace cl::jit
          DefinesInitialGPRClassAndPlatformEntryABI)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction first =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -221,7 +221,7 @@ namespace cl::jit
         code_object->function_signature.n_parameters = 1;
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         ParameterInstruction argument =
@@ -300,7 +300,7 @@ namespace cl::jit
          ConstrainsTrustedHandlerNativeCallBoundary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         std::array<TaggedValueRef, 3> arguments = {
             emplace_constant(builder, entry, Value::from_smi(1)),
@@ -363,7 +363,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ConstrainsBoxF64StubBoundary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -403,7 +403,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, OmitsOrdinaryInstructionsAndBranches)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *if_true = builder.emplace_block();
         Block *if_false = builder.emplace_block();
@@ -457,7 +457,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ObservesSideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -491,7 +491,7 @@ namespace cl::jit
          ObservesInlineTagGuardSideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -526,7 +526,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, ObservesAddSMISideExitArgumentsLate)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -562,7 +562,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, GivesIdentityTestsOneGPRTemporary)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -597,7 +597,7 @@ namespace cl::jit
          InternalBlockParametersUseDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterInstruction argument =
@@ -626,7 +626,7 @@ namespace cl::jit
     TEST(AArch64AllocationConstraints, TaggedMoveUsesDefaultConstraints)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef parameter(
             builder.emplace_parameter<ParameterInstruction>(entry));

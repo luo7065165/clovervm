@@ -35,7 +35,7 @@ namespace cl::jit
 
         struct EmitterFixture
         {
-            EmitterFixture() : builder(session, IRLevel::Core)
+            EmitterFixture() : builder(GraphBuilder::core(session))
             {
                 ThreadState::ActivationScope activation(context.thread());
                 auto &vm = context.vm();
@@ -189,7 +189,7 @@ namespace cl::jit
         code_object->n_temporaries = 0;
         BytecodeStateOrder state_order(*code_object);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
 
         ParameterF64Instruction region_f64 =
             builder.make_instruction<ParameterF64Instruction>();

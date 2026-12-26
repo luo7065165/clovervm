@@ -109,7 +109,7 @@ namespace cl::jit
     {
         CompilationSession session{test::compiler_thread()};
         const EffectiveAssignments assignments({}, {});
-        GraphBuilder plain(session, IRLevel::Machine);
+        auto plain = GraphBuilder::machine(session, {});
         auto *entry = plain.emplace_block();
         auto value = plain.emplace_parameter<ParameterInstruction>(entry);
         plain.emplace_instruction<BareReturnInstruction>(entry,
@@ -118,7 +118,7 @@ namespace cl::jit
             build_aarch64_side_exit_bindings(*plain.finalize(), assignments);
         EXPECT_TRUE(empty.bindings().empty());
 
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         std::span<const ProgramValueRef> none;
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             none, BytecodePCOffset{0});
@@ -144,7 +144,7 @@ namespace cl::jit
         auto *validity = vm.thread()->make_internal_raw<ValidityCell>(
             ValidityCellDependencyMutability::Mutable);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         auto *entry = builder.emplace_block();
         auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -240,7 +240,7 @@ namespace cl::jit
             SCOPED_TRACE(static_cast<int>(change));
             SCOPED_TRACE(slab_size);
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Machine);
+            auto builder = GraphBuilder::machine(session, {});
             builder.set_bytecode_state_order(state_order);
             Block *entry = builder.emplace_block();
             auto lhs = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -368,7 +368,7 @@ namespace cl::jit
         code_object->function_signature.n_parameters = 1;
         BytecodeStateOrder state_order(*code_object);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         auto argument = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -434,7 +434,7 @@ namespace cl::jit
         CodeObject *code_object = vm.compile_file(L"pass\n");
         BytecodeStateOrder state_order(*code_object);
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         constexpr double expected = 3.25;
@@ -538,7 +538,7 @@ namespace cl::jit
         BytecodeStateOrder state_order(*code_object);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         builder.set_bytecode_state_order(state_order);
         Block *entry = builder.emplace_block();
         ParameterInstruction argument =
