@@ -129,9 +129,9 @@ namespace cl
         {
             CodeObjectBuilder::TemporaryReg call_args(
                 code, 1, RegisterAlignment::CallFrame);
-            CL_TRY(code.emit_mov(0, call_args, 0));
-            CL_TRY(code.emit_call_special_method(0, call_args, hash_name_idx, 0,
-                                                 type_error_idx,
+            CL_TRY(code.emit_mov(0, call_args[0], 0));
+            CL_TRY(code.emit_call_special_method(0, call_args[0], hash_name_idx,
+                                                 0, type_error_idx,
                                                  unhashable_idx));
         }
         CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash,

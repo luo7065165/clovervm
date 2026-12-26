@@ -595,14 +595,14 @@ namespace cl
         {
             CodeObjectBuilder::TemporaryReg callable(code);
             CL_TRY(code.emit_lda_constant(0, validator_idx));
-            CL_TRY(code.emit_star(0, callable));
+            CL_TRY(code.emit_star(0, callable[0]));
             {
                 CodeObjectBuilder::TemporaryReg args(
                     code, 1, RegisterAlignment::CallFrame);
-                CL_TRY(code.emit_mov(0, args, 0));
+                CL_TRY(code.emit_mov(0, args[0], 0));
                 // Ordinary call/return propagation raises validation errors
                 // before any source callbacks can run.
-                CL_TRY(code.emit_call_positional(0, callable, args, 1));
+                CL_TRY(code.emit_call_positional(0, callable[0], args[0], 1));
             }
             CL_TRY(code.emit_to_exact_tuple(0, 1));
             CL_TRY(code.emit_star(0, 1));
