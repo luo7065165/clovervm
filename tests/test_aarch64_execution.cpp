@@ -4102,6 +4102,294 @@ def replace_equal():
         EXPECT_EQ(overflow.size(), index);
     }
 
+    namespace
+    {
+        constexpr StackLocation
+            first_outgoing(StackLocationKind::OutgoingCallArgument, 0);
+
+        // Define the register arguments after the poll so the ninth argument
+        // is the only live value at the poll.
+        void append_polled_call(GraphBuilder &builder, Block *block,
+                                JitCodeObject *target, TaggedValueRef ninth)
+        {
+            builder.emplace_instruction<PollWithRefMapInstruction>(
+                block, builder.emplace_reference_map());
+            TaggedValueRef fill(builder.emplace_instruction<ConstInstruction>(
+                block, Value::None()));
+            std::vector<TaggedValueRef> args(8, fill);
+            args.push_back(ninth);
+            auto call =
+                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
+                    block, args, target, BytecodePCOffset{17},
+                    builder.emplace_reference_map());
+            builder.emplace_instruction<BareReturnInstruction>(
+                block, TaggedValueRef(call));
+        }
+
+        void expect_staged_argument(const RegisterAllocatedCFG &output,
+                                    const Block &block)
+        {
+            const auto instructions = block.instructions();
+            auto poll =
+                std::ranges::find(instructions, InstructionKind::PollWithRefMap,
+                                  &Instruction::kind);
+            ASSERT_NE(instructions.end(), poll);
+            auto mapped = std::ranges::find(
+                poll, instructions.end(),
+                InstructionKind::ManagedCallWithRefMap, &Instruction::kind);
+            ASSERT_NE(instructions.end(), mapped);
+            // A store here could overwrite the value repaired by the collector.
+            for(auto it = poll; it != mapped; ++it)
+                if((*it).kind() == InstructionKind::RegisterStoreStack)
+                    EXPECT_NE(first_outgoing,
+                              (*it)
+                                  .as<RegisterStoreStackInstruction>()
+                                  .destination());
+            const Instruction call = *mapped;
+            const auto roots =
+                output.graph->reference_map((*poll).reference_map_id());
+            ASSERT_EQ(1u, roots.size());
+            EXPECT_EQ(PhysicalLocation::stack(first_outgoing), roots.front());
+            EXPECT_EQ(roots.front(), output.assignments.input(call, 8));
+            EXPECT_TRUE(
+                output.graph->reference_map(call.reference_map_id()).empty());
+        }
+    }  // namespace
+
+    TEST(AArch64Execution, ManagedCallArgumentStagedBeforePoll)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto checked = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto parameter = builder.make_instruction<ParameterInstruction>();
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            std::array{ProgramValueRef(parameter)}, BytecodePCOffset{7});
+        auto region = builder.make_side_exit_region(std::array{parameter.id()},
+                                                    std::array{exit.id()});
+        auto guard =
+            builder.emplace_instruction<InlineTagGuardWithSideExitInstruction>(
+                entry, TaggedValueRef(checked),
+                std::array{ProgramValueRef(value)}, TaggedValueClass::smi(),
+                region->id());
+        append_polled_call(builder, entry, target.get(), TaggedValueRef(value));
+        auto *graph = builder.finalize();
+        insert_aarch64_link_register_preservation(session, *graph);
+        auto platform = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(platform);
+        auto overrides = platform.value().instruction_overrides();
+        // Narrow the guard's AnyLocation recovery use to force staging
+        // before the poll, independently of the allocator's split heuristic.
+        auto found = std::ranges::find(
+            overrides, guard.id(),
+            &InstructionAllocationConstraints::instruction_id);
+        ASSERT_NE(overrides.end(), found);
+        *found = InstructionAllocationConstraints(
+            guard,
+            {{guard.side_exit_arguments_operand_index, AccessTiming::Late,
+              LocationRequirement::fixed(
+                  PhysicalLocation::stack(first_outgoing))}});
+        AllocationConstraints constraints(
+            platform.value().target(), std::move(overrides),
+            platform.value().outgoing_argument_slots());
+        auto allocation =
+            regalloc::allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        expect_staged_argument(output, *output.graph->normal_entry_block());
+        EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
+                  output.assignments.input(
+                      guard, guard.side_exit_arguments_operand_index));
+        const auto instructions =
+            output.graph->normal_entry_block()->instructions();
+        auto poll = std::ranges::find(
+            instructions, InstructionKind::PollWithRefMap, &Instruction::kind);
+        ASSERT_NE(instructions.end(), poll);
+        auto store = std::ranges::find(instructions.begin(), poll,
+                                       InstructionKind::RegisterStoreStack,
+                                       &Instruction::kind);
+        ASSERT_NE(poll, store);
+        auto save = (*store).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(x0, save.source());
+        EXPECT_EQ(first_outgoing, save.destination());
+    }
+
+    TEST(AArch64Execution, ManagedCallReuseExcludesStaleOutgoingRoots)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef input(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::vector<TaggedValueRef>(11, input), target.get(),
+            BytecodePCOffset{7});
+        builder.emplace_instruction<PollInstruction>(entry);
+        TaggedValueRef next(builder.emplace_instruction<ConstInstruction>(
+            entry, Value::None()));
+        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::vector<TaggedValueRef>(9, next), target.get(),
+            BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        EXPECT_EQ(3u, output.outgoing_argument_slots);
+        const auto &machine = *output.graph;
+        ASSERT_EQ(3u, machine.reference_map_count());
+        size_t stores = 0;
+        bool saw_poll = false;
+        for(Instruction instruction:
+            machine.normal_entry_block()->instructions())
+        {
+            if(instruction.kind() == InstructionKind::RegisterStoreStack)
+            {
+                auto slot = instruction.as<RegisterStoreStackInstruction>()
+                                .destination();
+                if(slot.kind() == StackLocationKind::OutgoingCallArgument)
+                    ++stores;
+            }
+            if(instruction.kind() == InstructionKind::PollWithRefMap)
+            {
+                EXPECT_EQ(3u, stores);
+                saw_poll = true;
+            }
+            if(instruction.has_reference_map())
+                EXPECT_TRUE(
+                    machine.reference_map(instruction.reference_map_id())
+                        .empty());
+            if(instruction.kind() == InstructionKind::ManagedCallWithRefMap)
+                EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
+                          output.assignments.input(instruction, 8));
+        }
+        EXPECT_TRUE(saw_poll);
+        EXPECT_EQ(4u, stores);
+    }
+
+    TEST(AArch64Execution, ManagedCallArgumentStagedOnIncomingEdge)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        Block *body = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, body,
+                                           std::array{ProgramValueRef(value)}));
+        auto parameter = builder.emplace_parameter<ParameterInstruction>(body);
+        append_polled_call(builder, body, target.get(),
+                           TaggedValueRef(parameter));
+        auto *graph = builder.finalize();
+        insert_aarch64_link_register_preservation(session, *graph);
+        auto platform = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(platform);
+        auto overrides = platform.value().instruction_overrides();
+        overrides.emplace_back(
+            parameter, std::vector<ProgramValueUseConstraint>{},
+            ResultConstraint{AccessTiming::Late,
+                             LocationRequirement::fixed(
+                                 PhysicalLocation::stack(first_outgoing))});
+        AllocationConstraints constraints(
+            platform.value().target(), std::move(overrides),
+            platform.value().outgoing_argument_slots());
+        auto allocation =
+            regalloc::allocate_and_materialize(session, *graph, constraints);
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto edges =
+            output.graph->normal_entry_block()->block_successor_edges();
+        ASSERT_EQ(1u, edges.size());
+        const Block *transfer = edges.front()->target();
+        ASSERT_EQ(InstructionKind::RegisterStoreStack,
+                  transfer->instruction_at(0).kind());
+        auto store =
+            transfer->instruction_at(0).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(x0, store.source());
+        EXPECT_EQ(first_outgoing, store.destination());
+        ASSERT_EQ(1u, transfer->block_successor_edges().size());
+        const Block *successor =
+            transfer->block_successor_edges().front()->target();
+        expect_staged_argument(output, *successor);
+        EXPECT_EQ(InstructionKind::PollWithRefMap,
+                  successor->instruction_at(0).kind());
+    }
+
+    TEST(AArch64Execution, ManagedCallPreservesIncomingAndSpillRoots)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef reg(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        for(size_t i = 1; i < 8; ++i)
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        TaggedValueRef incoming(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::vector<TaggedValueRef>(9, reg), target.get(),
+            BytecodePCOffset{7});
+        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::array{reg, incoming}, target.get(),
+            BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        const auto instructions = machine.normal_entry_block()->instructions();
+        auto first = std::ranges::find(instructions,
+                                       InstructionKind::ManagedCallWithRefMap,
+                                       &Instruction::kind);
+        ASSERT_NE(instructions.end(), first);
+        EXPECT_EQ(PhysicalLocation::stack(first_outgoing),
+                  output.assignments.input(*first, 8));
+        const auto roots = machine.reference_map((*first).reference_map_id());
+        ASSERT_EQ(2u, roots.size());
+        const auto parameter =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32});
+        EXPECT_NE(roots.end(), std::ranges::find(roots, parameter));
+        std::optional<StackLocation> spill_load;
+        std::optional<StackLocation> incoming_load;
+        auto second = first;
+        ++second;
+        for(; second != instructions.end(); ++second)
+        {
+            if((*second).kind() == InstructionKind::ManagedCallWithRefMap)
+                break;
+            if((*second).kind() != InstructionKind::RegisterLoadStack)
+                continue;
+            auto load = (*second).as<RegisterLoadStackInstruction>();
+            if(load.destination() == x0)
+                spill_load = load.source();
+            else if(load.destination() == x1)
+                incoming_load = load.source();
+        }
+        ASSERT_NE(instructions.end(), second);
+        ASSERT_TRUE(spill_load);
+        ASSERT_TRUE(incoming_load);
+        EXPECT_EQ(StackLocationKind::SpillSlot, spill_load->kind());
+        EXPECT_NE(roots.end(), std::ranges::find(roots, PhysicalLocation::stack(
+                                                            *spill_load)));
+        EXPECT_EQ(parameter, PhysicalLocation::stack(*incoming_load));
+        EXPECT_TRUE(
+            machine.reference_map((*second).reference_map_id()).empty());
+    }
+
     TEST(AArch64Execution, MappedNativeCallArgumentRegisterLimit)
     {
         auto check = []<typename... Args>(

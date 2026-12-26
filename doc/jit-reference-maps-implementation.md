@@ -310,11 +310,11 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 10d. Verify outgoing arguments through Machine IR
 
-- [ ] Allow live tagged outgoing cells in poll maps. Stage an argument
+- [x] Allow live tagged outgoing cells in poll maps. Stage an argument
   before a poll and check that the map and the call's Early input name
   the same cell. Exclude dead cells and reject outgoing cells
   in suspended caller maps.
-- [ ] Test a poll before the largest call, odd overflow counts, reuse
+- [x] Test a poll before the largest call, odd overflow counts, reuse
   across arities and staging on an incoming edge. Check that live incoming
   parameters and spills survive a nested call and no outgoing root survives.
 
