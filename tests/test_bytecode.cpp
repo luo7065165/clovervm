@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <gtest/gtest.h>
 #include <memory>
+#include <ranges>
 #include <string_view>
 #include <vector>
 
@@ -462,6 +463,82 @@ TEST(BytecodeDecoder, preserves_conditional_edge_occurrences_to_same_block)
     ASSERT_EQ(2, destination.predecessors().size());
     EXPECT_EQ(source.id(), destination.predecessors()[0]);
     EXPECT_EQ(source.id(), destination.predecessors()[1]);
+}
+
+TEST(BytecodeDecoder, iterates_each_block_in_both_directions)
+{
+    static_assert(
+        std::ranges::bidirectional_range<const BytecodeInstructionRange>);
+    test::VmTestContext context;
+    CodeObject *code =
+        context.compile_file(L"if flag:\n    1 << 4\nelse:\n    2 << 3\n");
+    BytecodeDecoder decoder(*code);
+    ASSERT_GT(decoder.blocks().size(), 1u);
+    size_t operators = 0;
+    for(const BytecodeBlock &block: decoder.blocks())
+    {
+        std::vector<uint32_t> expected;
+        for(uint32_t pc = block.start_pc_offset(); pc < block.end_pc_offset();)
+        {
+            expected.push_back(pc);
+            pc = decode_instruction(*code, pc).next_pc_offset();
+        }
+        ASSERT_FALSE(expected.empty());
+        const auto instructions = block.instructions();
+        auto it = instructions.begin();
+        for(uint32_t pc: expected)
+        {
+            ASSERT_NE(it, instructions.end());
+            EXPECT_EQ(pc, (*it++).pc_offset());
+        }
+        ASSERT_EQ(it, instructions.end());
+        std::ranges::reverse(expected);
+        std::vector<uint32_t> reverse;
+        for(auto rit = instructions.rbegin(); rit != instructions.rend(); ++rit)
+            reverse.push_back((*rit).pc_offset());
+        EXPECT_EQ(expected, reverse);
+
+        reverse.clear();
+        for(const auto &instruction: std::views::reverse(block.instructions()))
+        {
+            reverse.push_back(instruction.pc_offset());
+            if(instruction.encoded_opcode() == Bytecode::LShiftSmi)
+            {
+                ++operators;
+                EXPECT_NE(nullptr, instruction.operator_cache());
+                EXPECT_TRUE(instruction.continuation_pc_offset().has_value());
+            }
+        }
+        EXPECT_EQ(expected, reverse);
+    }
+    EXPECT_EQ(2u, operators);
+}
+
+TEST(BytecodeDecoder, decrement_end_after_unreachable_block_is_discarded)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    TValue<String> name =
+        context.vm().get_or_create_interned_string_value(L"<skip>");
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr,
+        TValue<ModuleObject>::from_oop(context.make_test_module_object(
+            name, context.vm().global_builtins_module().raw_value())),
+        nullptr, name);
+    JumpTarget target(&builder);
+    builder.emit_lda_true(0).value();
+    builder.emit_jump(0, target).value();
+    builder.emit_lda_none(0).value();
+    target.resolve().value();
+    uint32_t return_pc = builder.emit_return(0).value();
+    BytecodeDecoder decoder(*builder.finalize().value());
+    ASSERT_EQ(2u, decoder.blocks().size());
+    const auto instructions = decoder.blocks().back().instructions();
+    auto it = instructions.end();
+    EXPECT_EQ(instructions.end(), it--);
+    ASSERT_EQ(instructions.begin(), it);
+    EXPECT_EQ(return_pc, (*it).pc_offset());
+    EXPECT_EQ(instructions.end(), ++it);
 }
 
 TEST(BytecodeDecoder, block_iteration_yields_compound_operator_once)
