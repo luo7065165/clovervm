@@ -73,8 +73,9 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
   `EffectiveAssignments`, which owns the occurrence map and the ID overlay
   for rebuilt branches. The schedule can be discarded.
 
-The [driver errors](../src/jit/register_allocation_error.h) distinguish an
-unsupported scan (`UnsupportedEntryArity` or `UnsupportedSnapshotConsumer`),
+The [driver errors](../src/jit/register_allocation_error.h) distinguish
+unsupported entry or native call arities (`UnsupportedEntryArity` and
+`UnsupportedNativeCallArity`), an unsupported scan (`UnsupportedSnapshotConsumer`),
 a blocked assignment (`UnsatisfiableRegisterConstraints`) and exhaustion
 of the signed byte-offset representation (`FrameOffsetOverflow`).
 

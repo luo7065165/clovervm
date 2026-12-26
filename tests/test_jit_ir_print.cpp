@@ -151,9 +151,11 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
+        auto constraints = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(
-                session, *graph, make_aarch64_allocation_constraints(*graph));
+            regalloc::allocate_and_materialize(session, *graph,
+                                               constraints.value());
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -184,8 +186,9 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             target, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
         overrides.emplace_back(
@@ -252,8 +255,9 @@ namespace cl::jit
 
         // Clobber all GPRs at Late. The guard reads its input at Early,
         // while the side exit must recover the saved value from a spill.
-        const AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
         std::vector<Clobber> clobbers;

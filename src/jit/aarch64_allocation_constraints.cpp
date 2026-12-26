@@ -229,7 +229,7 @@ namespace cl::jit
         }
     }  // namespace
 
-    AllocationConstraints
+    Result<AllocationConstraints, RegisterAllocationError>
     make_aarch64_allocation_constraints(const ControlFlowGraph &graph)
     {
         assert(graph.is_published());
@@ -394,6 +394,15 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(NoSafepointCall,
                                                         call_instruction)
                     {
+                        // x0 carries the implicit ThreadState argument.
+                        if(call_instruction.arguments().size() >=
+                           PlatformIntegerArgumentRegisterCount)
+                        {
+                            return Result<AllocationConstraints,
+                                          RegisterAllocationError>::
+                                error(RegisterAllocationError::
+                                          UnsupportedNativeCallArity);
+                        }
                         overrides.push_back(no_safepoint_call_constraints(
                             call_instruction, std::move(input_overrides)));
                         break;
@@ -421,7 +430,8 @@ namespace cl::jit
             {RegisterClass::GPR, GPRAllocationOrder, GPRScratchRegisters,
              preserved_gprs},
             {RegisterClass::SIMD, SIMDAllocationOrder, SIMDScratchRegisters});
-        return AllocationConstraints(std::move(target), std::move(overrides));
+        return Result<AllocationConstraints, RegisterAllocationError>::ok(
+            AllocationConstraints(std::move(target), std::move(overrides)));
     }
 
 }  // namespace cl::jit

@@ -449,7 +449,9 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<BareReturnInstruction>(
             join, TaggedValueRef(both));
         const auto &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         LiveRangeScan scan = scanned.value().scan;
@@ -555,7 +557,9 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<UnconditionalBranchInstruction>(loop, back);
         const ControlFlowGraph &graph = *builder.finalize();
         const PhysicalLocation fixed = PhysicalLocation::reg(test::gprs[0]);
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
@@ -758,7 +762,9 @@ namespace cl::jit::regalloc
         const auto ret = builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(add));
         const ControlFlowGraph &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const auto &scan = scanned.value().scan;
@@ -832,7 +838,9 @@ namespace cl::jit::regalloc
             entry, TaggedValueRef(boxed), PointerRef(header[0]),
             TaggedValueRef(header[2]), PointerRef(header[3]));
         const auto &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
@@ -967,7 +975,9 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         const auto &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
@@ -1221,9 +1231,10 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         const auto &graph = *builder.finalize();
-        check_spill_across_call(graph,
-                                make_aarch64_allocation_constraints(graph),
-                                b.id(), AllocationType::SIMD64, call.id());
+        auto constraints = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints);
+        check_spill_across_call(graph, constraints.value(), b.id(),
+                                AllocationType::SIMD64, call.id());
     }
 
     TEST(JitAllocationScanner, TemporariesCoverBothPhasesWithoutAResult)

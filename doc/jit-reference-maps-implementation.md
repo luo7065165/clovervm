@@ -209,10 +209,14 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 8b. Generalize native argument counts
 
-- [ ] Apply the [native ABI](jit-reference-maps.md#native-calls).
-  Use Early `x1`–`x7`, implicit thread state from `x25` into `x0` and
-  a Late result in `x0`. Propagate unsupported arity as a compilation
-  error through the backend and diagnostic paths.
+- [x] Apply the [native ABI](jit-reference-maps.md#native-calls) to
+  `NoSafepointCall`. Use Early `x1`–`x7`, implicit thread state from `x25`
+  into `x0` and a Late result in `x0`. Keep the one-to-three argument
+  restriction in trusted-handler translation only.
+- [x] Make AArch64 constraint construction fallible. Propagate
+  `UnsupportedNativeCallArity` through the backend and diagnostic paths.
+  Execute calls with zero and seven explicit arguments and check that
+  eight arguments produce a recoverable compilation error.
 
 ### 8c. Lower collecting native calls
 
@@ -226,8 +230,9 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 8d. Test native call boundaries
 
-- [ ] Test zero, seven and eight arguments, unused results, a raise-only
-  helper, repeated inputs and a tagged value surviving a collecting call.
+- [ ] Test collecting calls with zero, seven and eight arguments. Cover
+  unused results, a raise-only helper, repeated inputs and a tagged
+  value surviving a collecting call.
   Verify existing trusted calls still execute and mapped calls cannot emit.
 
 ## 9. Lower managed calls with register arguments

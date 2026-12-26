@@ -816,8 +816,9 @@ def delete_equality():
         ControlFlowGraph *graph = builder.finalize();
 
         insert_aarch64_link_register_preservation(session, *graph);
-        const AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         auto allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
@@ -870,8 +871,11 @@ def delete_equality():
             ControlFlowGraph *graph = builder.finalize();
 
             insert_aarch64_link_register_preservation(session, *graph);
-            AllocationConstraints constraints =
+            auto constraints_result =
                 make_aarch64_allocation_constraints(*graph);
+            ASSERT_TRUE(constraints_result);
+            const AllocationConstraints &constraints =
+                constraints_result.value();
             Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
                 regalloc::allocate_and_materialize(session, *graph,
                                                    constraints);
@@ -1090,8 +1094,9 @@ def delete_equality():
         ControlFlowGraph *graph = builder.finalize();
 
         // Force x1 -> x0 on the edge instead of before the return.
-        AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
         overrides.emplace_back(
@@ -1217,7 +1222,9 @@ def delete_equality():
         const auto schedule =
             RegisterTransferSchedule::attach_transfers(*graph, std::move(plan));
         ASSERT_FALSE(schedule.exit(entry->id()).empty());
-        const auto platform = make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         auto [machine, overlay] =
             materialize_cfg(session, *graph, schedule,
                             platform.target().materialization_scratch(), {});
@@ -1269,8 +1276,9 @@ def delete_equality():
         ControlFlowGraph *graph = builder.finalize();
 
         // Each arm keeps one input in place and copies it over the other.
-        AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
         auto pin = [&](Instruction parameter, PhysicalRegister reg) {
@@ -3532,9 +3540,11 @@ def replace_equal():
             TaggedValueRef(caller), PointerRef(pc));
         ControlFlowGraph *graph = builder.finalize();
 
+        auto constraints = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(
-                session, *graph, make_aarch64_allocation_constraints(*graph));
+            regalloc::allocate_and_materialize(session, *graph,
+                                               constraints.value());
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -3734,6 +3744,64 @@ def replace_equal():
         EXPECT_EQ(0xd65f03c0u, instruction_at(code, 2));
     }
 
+    TEST(AArch64Execution, NativeCallArgumentRegisterLimit)
+    {
+        test::VmTestContext context;
+        ThreadState::ActivationScope activation_scope(context.thread());
+
+        auto check = [&]<typename... Args>(
+                         Value (*target)(ThreadState *, Args...)) {
+            constexpr size_t arity = sizeof...(Args);
+            SCOPED_TRACE(arity);
+            CompilationSession session{test::compiler_thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            std::vector<TaggedValueRef> arguments;
+            for(size_t i = 0; i < arity; ++i)
+                arguments.emplace_back(
+                    builder.emplace_instruction<ConstInstruction>(
+                        entry, Value::from_smi(static_cast<int64_t>(i + 1))));
+            auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+                entry, arguments,
+                reinterpret_cast<TrustedHandlerTarget>(target));
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(call));
+            ControlFlowGraph *graph = builder.finalize();
+
+            CodeCache cache;
+            auto compiled = compile_to_aarch64(session, *graph, cache,
+                                               no_side_exit_thunk(), {});
+            if constexpr(arity == 8)
+            {
+                ASSERT_FALSE(compiled);
+                EXPECT_EQ(RegisterAllocationError::UnsupportedNativeCallArity,
+                          std::get<RegisterAllocationError>(compiled.error()));
+                return;
+            }
+            ASSERT_TRUE(compiled);
+            expected_trusted_handler_thread = context.thread();
+            const uint64_t result = execute_published_jit(compiled.value().code,
+                                                          {}, context.thread());
+            expected_trusted_handler_thread = nullptr;
+            EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer), result);
+        };
+        check(+[](ThreadState *thread) {
+            return thread == expected_trusted_handler_thread ? Value::True()
+                                                             : Value::False();
+        });
+        check(+[](ThreadState *thread, Value a, Value b, Value c, Value d,
+                  Value e, Value f, Value g) {
+            const std::array values{a, b, c, d, e, f, g};
+            for(size_t i = 0; i < values.size(); ++i)
+                if(values[i] != Value::from_smi(static_cast<int64_t>(i + 1)))
+                    return Value::False();
+            return thread == expected_trusted_handler_thread ? Value::True()
+                                                             : Value::False();
+        });
+        check(+[](ThreadState *, Value, Value, Value, Value, Value, Value,
+                  Value, Value) { return Value::False(); });
+    }
+
     TEST(AArch64Execution, CallsTrustedHandlerFromAllocatedMachineSSAIR)
     {
         test::VmTestContext context;
@@ -3756,8 +3824,9 @@ def replace_equal():
         ControlFlowGraph *graph = builder.finalize();
 
         insert_aarch64_link_register_preservation(session, *graph);
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
@@ -4130,8 +4199,10 @@ def replace_equal():
                 builder.emplace_instruction<ConditionalBranchInstruction>(
                     entry, TaggedValueRef(comparison), yes, no);
             ControlFlowGraph *graph = builder.finalize();
-            AllocationConstraints platform =
+            auto constraints_result =
                 make_aarch64_allocation_constraints(*graph);
+            ASSERT_TRUE(constraints_result);
+            const AllocationConstraints &platform = constraints_result.value();
             for(const InstructionAllocationConstraints &constraint:
                 platform.instruction_overrides())
             {
@@ -4241,8 +4312,9 @@ def replace_equal():
 
         // Move lhs out of x0 and overwrite it with rhs. Looking up the
         // definition of lhs at the comparison would compare rhs to itself.
-        AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
         for(InstructionAllocationConstraints &constraint: overrides)
@@ -4506,9 +4578,11 @@ subtract(5.0, 2.0)
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
         insert_aarch64_link_register_preservation(session, *graph);
+        auto constraints = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(
-                session, *graph, make_aarch64_allocation_constraints(*graph));
+            regalloc::allocate_and_materialize(session, *graph,
+                                               constraints.value());
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -4562,8 +4636,9 @@ subtract(5.0, 2.0)
         ControlFlowGraph *graph = builder.finalize();
 
         insert_aarch64_link_register_preservation(session, *graph);
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);
@@ -4728,7 +4803,9 @@ subtract(5.0, 2.0)
         ControlFlowGraph *graph = builder.finalize();
 
         insert_aarch64_link_register_preservation(session, *graph);
-        auto constraints = make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);

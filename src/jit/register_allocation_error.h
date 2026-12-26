@@ -10,6 +10,7 @@ namespace cl::jit
         UnsupportedSnapshotConsumer,
         FrameOffsetOverflow,
         UnsupportedEntryArity,
+        UnsupportedNativeCallArity,
         UnsatisfiableRegisterConstraints,
     };
 }  // namespace cl::jit

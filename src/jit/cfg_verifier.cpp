@@ -544,17 +544,6 @@ namespace cl::jit
                     if(referenced_side_exit_regions.insert(region).second)
                         side_exit_region_order.push_back(region);
                 }
-                if(instruction.kind() == InstructionKind::NoSafepointCall)
-                {
-                    NoSafepointCallInstruction call =
-                        instruction.as<NoSafepointCallInstruction>();
-                    if(call.arguments().empty() || call.arguments().size() > 3)
-                    {
-                        return invalid(instruction_name(instruction) +
-                                       " has an unsupported trusted-handler "
-                                       "arity");
-                    }
-                }
                 bool is_last = index + 1 == instructions.size();
                 if(is_last && !instruction.is_block_terminator())
                 {

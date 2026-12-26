@@ -121,8 +121,9 @@ namespace cl::jit
                 entry, TaggedValueRef(third));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         const AllocationTarget &target = constraints.target();
         const RegisterClassDefinition &gprs =
@@ -240,8 +241,9 @@ namespace cl::jit
                 TaggedValueRef(frame_header[2]), PointerRef(frame_header[3]));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         const InstructionAllocationConstraints *argument_constraints =
             find_override(constraints, argument);
@@ -324,8 +326,9 @@ namespace cl::jit
             entry, TaggedValueRef(calls.back()));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         for(size_t call_index = 0; call_index < calls.size(); ++call_index)
@@ -375,8 +378,9 @@ namespace cl::jit
                                                            TaggedValueRef(box));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         ASSERT_TRUE(regalloc::scan_live_ranges(*graph, constraints));
 
         const InstructionAllocationConstraints *call =
@@ -436,8 +440,9 @@ namespace cl::jit
                 if_false, emplace_constant(builder, if_false, Value::False()));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         EXPECT_EQ(nullptr,
                   find_override(constraints, graph->storage()->instruction(
@@ -472,8 +477,9 @@ namespace cl::jit
                                                             region);
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const InstructionAllocationConstraints *owner_override =
             find_override(constraints, owner);
         ASSERT_NE(nullptr, owner_override);
@@ -508,8 +514,9 @@ namespace cl::jit
             entry, TaggedValueRef(owner));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const InstructionAllocationConstraints *owner_override =
             find_override(constraints, owner);
         ASSERT_NE(nullptr, owner_override);
@@ -545,8 +552,9 @@ namespace cl::jit
             entry, TaggedValueRef(owner));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const InstructionAllocationConstraints *owner_override =
             find_override(constraints, owner);
         ASSERT_NE(nullptr, owner_override);
@@ -578,8 +586,9 @@ namespace cl::jit
             entry, TaggedValueRef(is_not));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         for(Instruction instruction:
             {static_cast<Instruction>(is), static_cast<Instruction>(is_not)})
         {
@@ -617,8 +626,9 @@ namespace cl::jit
                 exit, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
 
         EXPECT_EQ(nullptr, find_override(constraints, parameter));
         EXPECT_EQ(nullptr, find_override(constraints, branch));
@@ -638,8 +648,9 @@ namespace cl::jit
             entry, TaggedValueRef(move));
         ControlFlowGraph *graph = builder.finalize();
 
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         EXPECT_EQ(nullptr, find_override(constraints, move));
     }
 

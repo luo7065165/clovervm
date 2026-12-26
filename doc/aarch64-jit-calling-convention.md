@@ -183,15 +183,20 @@ continuations. A direct compiled call takes no fixed `x24` input.
 
 ## Restricted Trusted-Handler Calls
 
-The implemented native-call boundary accepts registered trusted handlers that
-do not safepoint, raise, or call Python. Allocation alone is permitted. The
-platform ABI is:
+The bytecode translator emits `NoSafepointCall` for registered trusted
+handlers with one to three arguments that do not safepoint, raise, or call
+Python. Allocation alone is permitted. The AArch64 backend supports the
+following register convention for `NoSafepointCall`:
 
 ```text
 x0      = ThreadState * copied from fixed x25
-x1..x3 = one through three tagged handler arguments
-x0      = tagged handler result
+x1..x7 = zero through seven explicit tagged arguments
+x0      = tagged result
 ```
+
+Calls with more than seven explicit arguments are valid IR. AArch64
+constraint construction returns `UnsupportedNativeCallArity` before
+allocation because native stack arguments are not yet supported.
 
 Each argument is an Early use with a `FixedLocation` requirement in its
 ABI register. The result is a Late definition in `x0`. The call clobbers

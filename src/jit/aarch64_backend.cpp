@@ -36,10 +36,15 @@ namespace cl::jit
         {
             options.observer->on_machine_ssa_ir(graph);
         }
-        AllocationConstraints constraints =
-            make_aarch64_allocation_constraints(graph);
+        auto constraints = make_aarch64_allocation_constraints(graph);
+        if(!constraints)
+        {
+            return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
+                constraints.error());
+        }
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(session, graph, constraints);
+            regalloc::allocate_and_materialize(session, graph,
+                                               constraints.value());
         if(!allocation)
         {
             return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(

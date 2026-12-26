@@ -386,8 +386,10 @@ namespace cl::jit
             ResumeInInterpreterWithSideExitInstruction>(entry, args, region);
         ControlFlowGraph *graph = builder.finalize();
 
+        auto platform = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(platform);
         AllocationConstraints constraints(
-            make_aarch64_allocation_constraints(*graph).target(),
+            platform.value().target(),
             {{argument,
               {},
               ResultConstraint{
@@ -459,8 +461,9 @@ namespace cl::jit
 
         // Reserve every SIMD register at Late so the exit must read a real
         // spill slot, independently of the definition's register.
-        const AllocationTarget target =
-            make_aarch64_allocation_constraints(*graph).target();
+        auto platform = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(platform);
+        const AllocationTarget target = platform.value().target();
         std::vector<Clobber> clobbers;
         for(PhysicalRegister reg:
             target.register_class(RegisterClass::SIMD).allocation_order())
