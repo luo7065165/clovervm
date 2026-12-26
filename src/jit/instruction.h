@@ -32,6 +32,7 @@ namespace cl::jit
     class BlockEdge;
     class CompilationStorage;
     class GraphRewriter;
+    class JitCodeObject;
     class ProgramValueRefRange;
 
     struct InstructionOperandAllocation
@@ -1220,6 +1221,7 @@ namespace cl::jit
     using BytecodePC = uint64_t;
     using BytecodePCOffset = uint32_t;
 
+    using InstructionAttributeStorage_JitCodeObject = uint32_t;
     using InstructionAttributeStorage_Shape = uint32_t;
     using InstructionAttributeStorage_ValidityCell = uint32_t;
     using InstructionAttributeStorage_TaggedValueClass = uint32_t;
@@ -1251,6 +1253,8 @@ namespace cl::jit
         std::memcpy(words, &value, sizeof(value));
     }
 
+    JitCodeObject *decode_instruction_attribute_JitCodeObject(
+        const CompilationStorage *storage, const uint32_t *words);
     Shape *decode_instruction_attribute_Shape(const CompilationStorage *storage,
                                               const uint32_t *words);
     ValidityCell *
@@ -1361,6 +1365,9 @@ namespace cl::jit
         return reference.instruction_id().value();
     }
 
+    void encode_instruction_attribute_JitCodeObject(CompilationStorage *storage,
+                                                    uint32_t *words,
+                                                    JitCodeObject *target);
     void encode_instruction_attribute_Shape(CompilationStorage *storage,
                                             uint32_t *words, Shape *shape);
     void encode_instruction_attribute_ValidityCell(CompilationStorage *storage,
@@ -1479,6 +1486,7 @@ namespace cl::jit
     CL_JIT_OPERAND_TYPE_##operand_class##_##representation
 #define CL_JIT_OPERAND_TYPE(operand_class, representation)                     \
     CL_JIT_OPERAND_TYPE_INNER(operand_class, representation)
+#define CL_JIT_ATTRIBUTE_TYPE_JitCodeObject JitCodeObject *
 #define CL_JIT_ATTRIBUTE_TYPE_Shape Shape *
 #define CL_JIT_ATTRIBUTE_TYPE_ValidityCell ValidityCell *
 #define CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass TaggedValueClass
@@ -1991,6 +1999,7 @@ namespace cl::jit
 #undef CL_JIT_ATTRIBUTE_TYPE_TaggedValueClass
 #undef CL_JIT_ATTRIBUTE_TYPE_ValidityCell
 #undef CL_JIT_ATTRIBUTE_TYPE_Shape
+#undef CL_JIT_ATTRIBUTE_TYPE_JitCodeObject
 #undef CL_JIT_OPERAND_TYPE
 #undef CL_JIT_OPERAND_TYPE_INNER
 #undef CL_JIT_OPERAND_TYPE_Snapshot_None

@@ -244,16 +244,32 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 9. Lower managed calls with register arguments
 
-- [ ] Replace Core `PythonCall` and its in-repo users with the separate
+### 9a. Represent resolved managed calls in Core IR
+
+- [x] Replace Core `PythonCall` and its in-repo users with the separate
   [managed call families](jit-reference-maps.md#call-instructions-and-lowering).
   Store the resolved compiled target and interpreter return offset.
   Keep the closure operand separate from the adapted argument range.
+- [x] Test operand traversal, reconstruction, unused results and printed
+  target identity, including distinct closure operands sharing a target.
+
+### 9b. Lower managed calls to MachineSSA
+
+- [ ] Fit the compiled target, return offset and reference map ID into the
+  instruction layout. Variadic operands currently leave two inline words
+  for attributes.
 - [ ] Lower both families to their `WithRefMap` variants. Preserve result
   uses, allocate distinct IDs and apply the same mapped-call reservation
   and stack-only verification rules to each.
+
+### 9c. Assign managed call registers
+
 - [ ] Use Early `x0`–`x7` for ordinary arguments, Early `x20` only for the
   closure and Late `x0` for the result. Clobber `x20` and `x24` Late.
   Reject managed overflow recoverably until step 10.
+
+### 9d. Test managed call boundaries
+
 - [ ] Test zero and eight arguments, two closures sharing code, argument
   and result reuse of `x0`, recovery-only liveness and a surviving value
   reloaded after return. Reject executable managed calls.

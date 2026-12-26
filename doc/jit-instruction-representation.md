@@ -278,9 +278,10 @@ do not fit inline, or when direct placement would misalign an attribute.
 
 A variable operand range is always the final operand declaration. All fixed
 operands therefore occupy kind-constant leading indices in the indirect array,
-followed by the variable tail. For example, `PythonCall` stores its callable at
-operand zero, its Snapshot at operand one, and arguments beginning at operand
-two. Typed access to the fixed operands needs no runtime argument count.
+followed by the variable tail. `ManagedClosureCall` stores its closure at
+operand zero and starts its arguments at operand one. `ManagedCall` starts
+at operand zero. In both cases `arguments()[0]` names the first adapted
+argument when present.
 
 `InstructionOperandTable` is one compilation-owned `std::vector<uint32_t>`.
 Each indirect instruction stores its operands in one contiguous range:
@@ -693,11 +694,17 @@ ValidityCellGuard
     validity: attr ValidityCell
     snapshot: Snapshot
 
-PythonCall
+ManagedCall
     result: ProgramValue(TaggedValue)
-    callable: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
-    snapshot: Snapshot
+    compiled_target: attr JitCodeObject
+    interpreter_return_pc_offset: attr BytecodePCOffset
+
+ManagedClosureCall
+    result: ProgramValue(TaggedValue)
+    closure: ProgramValue(TaggedValue)
+    arguments[]: ProgramValue(TaggedValue)
+    compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
 
 CheckNotImplemented
@@ -1261,7 +1268,8 @@ Fixed operands are positional. A trailing variadic operand range is enclosed in
 brackets so fixed and variadic fields remain visually distinct:
 
 ```text
-%4 = python_call %0, %2, [%1, %3] {interpreter_return_pc_offset = 24}
+%4 = managed_call [%1, %3] {compiled_target = jit0, interpreter_return_pc_offset = 24}
+%5 = managed_closure_call %0, [%1, %3] {compiled_target = jit1, interpreter_return_pc_offset = 32}
 ```
 
 Attributes follow the operands in a curly-brace dictionary. Attribute names and
@@ -1289,7 +1297,7 @@ adding a new attribute class requires one explicit formatting rule.
 The implementation validates the explicitly 8-byte-aligned 16-byte entry, three
 32-bit inline slots, schema-generated kind metadata, typed CFG terminators,
 explicit constant defs, direct and indirect operand walking, pooled attributes,
-and the PythonCall and Snapshot variadic ranges. Direct layouts store operands
+and variadic ranges for calls and snapshots. Direct layouts store operands
 before attributes. Indirect layouts store attributes from slot zero, their
 operand-table offset in slot two, and every operand in the table. The current
 generic traversal visits every stored Snapshot capture as a result reference.

@@ -1,4 +1,5 @@
 #include "jit/dead_code_elimination.h"
+#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include "jit/compilation_session.h"
@@ -186,20 +187,23 @@ namespace cl::jit
         ASSERT_EQ(3u, entry->instructions().size());
     }
 
-    TEST(JitDeadCodeElimination, RetainsUnusedPythonCalls)
+    TEST(JitDeadCodeElimination, RetainsUnusedManagedCalls)
     {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        SnapshotInstruction snapshot =
-            builder.emplace_instruction<SnapshotInstruction>(
-                entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{7});
-        PythonCallInstruction unused_call =
-            builder.emplace_instruction<PythonCallInstruction>(
-                entry, TaggedValueRef(parameter), SnapshotRef(snapshot),
-                std::span<const TaggedValueRef>{}, BytecodePCOffset{7});
+        auto call = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{7});
+        auto closure_call =
+            builder.emplace_instruction<ManagedClosureCallInstruction>(
+                entry, TaggedValueRef(parameter),
+                std::span<const TaggedValueRef>{}, target.get(),
+                BytecodePCOffset{11});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
@@ -208,8 +212,8 @@ namespace cl::jit
 
         ASSERT_TRUE(elimination);
         EXPECT_FALSE(std::move(elimination).value());
-        EXPECT_FALSE(snapshot.is_poisoned());
-        EXPECT_FALSE(unused_call.is_poisoned());
+        EXPECT_FALSE(call.is_poisoned());
+        EXPECT_FALSE(closure_call.is_poisoned());
         ASSERT_EQ(3u, entry->instructions().size());
     }
 

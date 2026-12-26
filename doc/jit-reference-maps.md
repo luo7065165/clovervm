@@ -155,15 +155,17 @@ is visible before lowering assigns a reference map ID.
 
 ### Call instructions and lowering
 
-Core replaces the existing [`PythonCall`](../src/jit/instruction.def)
-with two managed families. Their arguments are already adapted to the
+Core has [two managed call families](../src/jit/instruction.def).
+Their arguments are already adapted to the
 target's parameter order. [Specialization before Core](#specialization-before-core)
 will establish these preconditions when bytecode translation supports calls.
 
 The `compiled_target` attribute holds a resolved
-[`JitCodeObject *`](../src/jit/jit_code_object.h). Lowering preserves
-this attribute. Neither the `Function` nor the callee's `CodeObject` is
-a call operand. The target identifies the compiled entry and spill
+[`JitCodeObject *`](../src/jit/jit_code_object.h). The heap-object attribute
+pool borrows the target. Its owner must keep it alive throughout compilation.
+The printer gives each distinct target a graph-local name such as `jit0`.
+Lowering preserves this attribute. Neither the `Function` nor the callee's
+`CodeObject` is a call operand. The target identifies the compiled entry and spill
 extent without imposing a register constraint. Keep the tagged result
 and `interpreter_return_pc_offset` attribute. The
 [interpreter continuation](jit-compiler-and-ir.md#planned-python-calls)

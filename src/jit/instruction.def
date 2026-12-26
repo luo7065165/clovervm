@@ -459,19 +459,28 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_NativeCall_ATTRIBUTES
 #undef CL_JIT_NativeCall_OPERANDS
 
-#define CL_JIT_PythonCall_OPERANDS(fixed, variadic, snapshot_values)          \
-    fixed(callable, ProgramValue, TaggedValue)                                 \
-    fixed(snapshot, Snapshot, None)                                            \
+#define CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)          \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_PythonCall_ATTRIBUTES(attribute)                               \
+#define CL_JIT_ManagedClosureCall_OPERANDS(fixed, variadic, program_values)   \
+    fixed(closure, ProgramValue, TaggedValue)                                  \
+    CL_JIT_ManagedCall_OPERANDS(fixed, variadic, program_values)
+#define CL_JIT_ManagedCall_ATTRIBUTES(attribute)                              \
+    attribute(compiled_target, JitCodeObject)                                  \
     attribute(interpreter_return_pc_offset, BytecodePCOffset)
-CL_JIT_INSTRUCTION(PythonCall, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(ManagedCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS(CallPython, CallPython),
-                   CL_JIT_PythonCall_OPERANDS,
-                   CL_JIT_PythonCall_ATTRIBUTES)
-#undef CL_JIT_PythonCall_ATTRIBUTES
-#undef CL_JIT_PythonCall_OPERANDS
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedCall_OPERANDS, CL_JIT_ManagedCall_ATTRIBUTES)
+CL_JIT_INSTRUCTION(ManagedClosureCall, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedClosureCall_OPERANDS,
+                   CL_JIT_ManagedCall_ATTRIBUTES)
+#undef CL_JIT_ManagedCall_ATTRIBUTES
+#undef CL_JIT_ManagedClosureCall_OPERANDS
+#undef CL_JIT_ManagedCall_OPERANDS
 
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(call_result, ProgramValue, TaggedValue)                              \

@@ -3,6 +3,7 @@
 #include "jit/graph_builder.h"
 #include "jit/instruction.h"
 #include "jit/instruction_reconstruction.h"
+#include "jit_managed_call_test_support.h"
 #include "object_model/validity_cell.h"
 #include "object_model/value.h"
 #include "runtime/thread_state.h"
@@ -385,15 +386,24 @@ namespace cl::jit
         EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
                   add.side_exit_argument_start);
 
-        const InstructionFamilyMetadata &call =
-            instruction_kind_metadata(InstructionKind::PythonCall);
-        EXPECT_EQ(2u, call.fixed_operand_count);
-        EXPECT_EQ(1u, call.attribute_count);
-        EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
-        EXPECT_TRUE(call.has_variadic_operands);
-        EXPECT_TRUE(call.operands_are_indirect);
-        EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
-                  call.side_exit_argument_start);
+        for(InstructionKind kind:
+            {InstructionKind::ManagedCall, InstructionKind::ManagedClosureCall})
+        {
+            const auto &call = instruction_kind_metadata(kind);
+            EXPECT_EQ(IRLevelMask::Core, call.allowed_ir_levels);
+            EXPECT_EQ(EffectProfile::CallPython, call.must_effects);
+            EXPECT_EQ(EffectProfile::CallPython |
+                          EffectProfile::MayEnterSafepoint,
+                      call.may_effects);
+            EXPECT_EQ(kind == InstructionKind::ManagedCall ? 0u : 1u,
+                      call.fixed_operand_count);
+            EXPECT_EQ(2u, call.attribute_count);
+            EXPECT_EQ(Instruction::InlineSlotCount, call.inline_slot_count);
+            EXPECT_TRUE(call.has_variadic_operands);
+            EXPECT_TRUE(call.operands_are_indirect);
+            EXPECT_EQ(InstructionFamilyMetadata::NoSideExitArguments,
+                      call.side_exit_argument_start);
+        }
 
         const InstructionFamilyMetadata &side_exit = instruction_kind_metadata(
             InstructionKind::ResumeInInterpreterWithSideExit);
@@ -674,7 +684,7 @@ namespace cl::jit
                       TaggedValueClass>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<const PythonCallInstruction &>()
+                decltype(std::declval<const ManagedCallInstruction &>()
                              .arguments()),
                 RepresentedValueRefRange<ValueRepresentation::TaggedValue>>);
         static_assert(
@@ -748,8 +758,8 @@ namespace cl::jit
         EXPECT_EQ(IRLevelMask::Core, AddSMIInstruction::AllowedIRLevels);
         EXPECT_FALSE(AddSMIInstruction::IsVariadic);
         EXPECT_FALSE(AddSMIInstruction::OperandsAreIndirect);
-        EXPECT_TRUE(PythonCallInstruction::IsVariadic);
-        EXPECT_TRUE(PythonCallInstruction::OperandsAreIndirect);
+        EXPECT_TRUE(ManagedCallInstruction::IsVariadic);
+        EXPECT_TRUE(ManagedCallInstruction::OperandsAreIndirect);
         EXPECT_TRUE(SnapshotInstruction::IsVariadic);
         EXPECT_TRUE(SnapshotInstruction::OperandsAreIndirect);
         EXPECT_TRUE(ExitToInterpreterInstruction::IsVariadic);
@@ -1017,11 +1027,13 @@ namespace cl::jit
         EXPECT_EQ(original.instruction_id(), rebuilt.rhs().instruction_id());
     }
 
-    TEST(JitInstructionTraversal, WalksVariadicPythonCallArguments)
+    TEST(JitInstructionTraversal, WalksVariadicManagedCallArguments)
     {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
-        TaggedValueRef callable(
+        TaggedValueRef closure(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
@@ -1030,15 +1042,15 @@ namespace cl::jit
         SnapshotRef snapshot(builder.make_instruction<SnapshotInstruction>(
             std::span<const ProgramValueRef>{}, BytecodePCOffset{23}));
         std::array<TaggedValueRef, 3> arguments = {first, none, second};
-        PythonCallInstruction call =
-            builder.make_instruction<PythonCallInstruction>(
-                callable, snapshot, std::span<const TaggedValueRef>(arguments),
-                BytecodePCOffset{23});
+        auto call = builder.make_instruction<ManagedClosureCallInstruction>(
+            closure, arguments, target.get(), BytecodePCOffset{23});
         auto retained_arguments = call.arguments();
-        PythonCallInstruction call_without_arguments =
-            builder.make_instruction<PythonCallInstruction>(
-                callable, snapshot, std::span<const TaggedValueRef>{},
+        auto call_without_arguments =
+            builder.make_instruction<ManagedClosureCallInstruction>(
+                closure, std::span<const TaggedValueRef>{}, target.get(),
                 BytecodePCOffset{41});
+        auto plain = builder.make_instruction<ManagedCallInstruction>(
+            arguments, target.get(), BytecodePCOffset{47});
         std::array<ProgramValueRef, 1> captured = {first};
         for(size_t index = 0; index < 1024; ++index)
         {
@@ -1047,14 +1059,21 @@ namespace cl::jit
                 BytecodePCOffset{51});
         }
 
-        EXPECT_EQ(5u, call.operand_count());
+        EXPECT_EQ(4u, call.operand_count());
         EXPECT_TRUE(call.operands_are_indirect());
-        EXPECT_EQ(23u, call.slot(0));
-        EXPECT_EQ(callable.instruction_id().value(), call.operand_word(0));
-        EXPECT_EQ(snapshot.instruction_id().value(), call.operand_word(1));
-        EXPECT_EQ(2u, call_without_arguments.operand_count());
-        EXPECT_TRUE(call_without_arguments.operands_are_indirect());
-        EXPECT_EQ(41u, call_without_arguments.slot(0));
+        EXPECT_EQ(target.get(), call.compiled_target());
+        EXPECT_FALSE(call.has_reference_map());
+        EXPECT_EQ(23u, call.slot(1));
+        EXPECT_EQ(closure.instruction_id().value(), call.operand_word(0));
+        EXPECT_EQ(1u, call_without_arguments.operand_count());
+        EXPECT_TRUE(call_without_arguments.arguments().empty());
+        EXPECT_EQ(closure.instruction_id(),
+                  call_without_arguments.closure().instruction_id());
+        EXPECT_EQ(41u, call_without_arguments.interpreter_return_pc_offset());
+        EXPECT_EQ(3u, plain.operand_count());
+        EXPECT_EQ(target.get(), plain.compiled_target());
+        EXPECT_FALSE(plain.has_reference_map());
+        EXPECT_EQ(first.instruction_id().value(), plain.operand_word(0));
         EXPECT_EQ(3u, call.arguments().size());
         EXPECT_EQ(first.instruction_id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(none.instruction_id(), call.arguments()[1].instruction_id());
@@ -1075,26 +1094,22 @@ namespace cl::jit
         EXPECT_EQ(0u,
                   snapshot_instruction.slot(Instruction::IndirectOperandSlot));
 
-        std::vector<std::pair<OperandClass, InstructionId>> references;
+        std::vector<InstructionId> references;
         visit_operand_references(
             call, [&](uint32_t operand_index, OperandClass operand_class,
                       ValueRepresentationRequirement representation,
                       InstructionId def) {
                 EXPECT_EQ(references.size(), operand_index);
-                EXPECT_EQ(operand_class == OperandClass::ProgramValue
-                              ? ValueRepresentationRequirement::TaggedValue
-                              : ValueRepresentationRequirement::Any,
+                EXPECT_EQ(OperandClass::ProgramValue, operand_class);
+                EXPECT_EQ(ValueRepresentationRequirement::TaggedValue,
                           representation);
-                references.emplace_back(operand_class, def);
+                references.push_back(def);
             });
 
-        ASSERT_EQ(5u, references.size());
-        EXPECT_EQ(callable.instruction_id(), references[0].second);
-        EXPECT_EQ(OperandClass::Snapshot, references[1].first);
-        EXPECT_EQ(snapshot.instruction_id(), references[1].second);
-        EXPECT_EQ(first.instruction_id(), references[2].second);
-        EXPECT_EQ(none.instruction_id(), references[3].second);
-        EXPECT_EQ(second.instruction_id(), references[4].second);
+        EXPECT_EQ((std::vector<InstructionId>{
+                      closure.instruction_id(), first.instruction_id(),
+                      none.instruction_id(), second.instruction_id()}),
+                  references);
     }
 
     TEST(JitInstructionTraversal, SnapshotStoresProgramValueReferences)

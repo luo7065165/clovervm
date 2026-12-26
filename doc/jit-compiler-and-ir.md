@@ -246,8 +246,8 @@ be the successful action of an overloaded operator IC. State required for
 a continuing call must be available on the successful path, even when
 no speculative exit is taken.
 
-The planned Core families `ManagedCall` and `ManagedClosureCall` replace
-`PythonCall` and drop its snapshot operand. Only the latter managed family
+Core represents resolved targets with `ManagedCall` and
+`ManagedClosureCall`. Neither takes a snapshot. Only `ManagedClosureCall`
 takes a fixed closure input. [Lowering](jit-reference-maps.md#call-instructions-and-lowering)
 adds a reference map ID for GC while preserving the interpreter return PC
 as an instruction attribute. For ordinary calls and single-step protocols,

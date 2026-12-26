@@ -212,11 +212,9 @@ have a side-exit effect before it owns a region.
 `Snapshot` remains generic recovery/resume metadata. Not every Snapshot becomes
 a side exit.
 
-Under the [planned call lowering](jit-reference-maps.md#call-instructions-and-lowering),
-`ManagedCall` and `ManagedClosureCall` replace the snapshot-bearing
-`PythonCall`. Each call keeps
-its interpreter return PC. Lowering adds a reference map ID to managed
-and potentially safepointing native calls. This creates no side-exit
+Core `ManagedCall` and `ManagedClosureCall` carry an interpreter return PC
+and no snapshot. The [call lowering design](jit-reference-maps.md#call-instructions-and-lowering)
+adds a reference map ID to managed and potentially safepointing native calls. This creates no side-exit
 region and introduces no recovery uses.
 
 Guards and post-call checks retain their own snapshots. Side-exiting
