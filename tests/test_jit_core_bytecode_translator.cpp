@@ -6,7 +6,7 @@
 #include "jit/control_flow_graph.h"
 #include "jit/core_ir_optimization.h"
 #include "jit/instruction.h"
-#include "jit/side_exit_lowering.h"
+#include "jit/machine_ssa_lowering.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/operator_walk.h"
@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -248,10 +249,10 @@ namespace cl::jit
                              .captured_values()[second]
                              .instruction_id());
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        EXPECT_FALSE(sunk.contains(initial));
-        ASSERT_TRUE(sunk.contains(empty));
-        ASSERT_TRUE(lower_side_exits(fixture.session, *graph, sunk));
+        ASSERT_TRUE(lower_to_machine_ssa(fixture.session, *graph));
+        const auto &ids = entry->instruction_ids();
+        EXPECT_NE(ids.end(), std::ranges::find(ids, initial));
+        EXPECT_EQ(ids.end(), std::ranges::find(ids, empty));
         std::vector<Instruction> guards = instructions_of_kind(
             entry, InstructionKind::InlineTagGuardWithSideExit);
         ASSERT_FALSE(guards.empty());
@@ -301,7 +302,7 @@ namespace cl::jit
             code.emit_return(0).value();
         }
         CompilationSession session(*context.thread());
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         CoreBytecodeTranslator translator(context.vm(),
                                           *code.finalize().value(), builder);
         ControlFlowGraph *graph = translator.translate();

@@ -621,7 +621,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, SinksUninitializedWithoutBindingAnInput)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         auto empty =
             builder.emplace_instruction<UninitializedInstruction>(entry);
@@ -631,8 +631,6 @@ namespace cl::jit
         builder.emplace_instruction<ResumeInInterpreterInstruction>(
             entry, SnapshotRef(snapshot));
         ControlFlowGraph *graph = builder.finalize();
-        auto sunk = select_side_exit_sunk_instructions(*graph);
-        ASSERT_TRUE(sunk.contains(empty.id()));
         ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
         ASSERT_EQ(1u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
