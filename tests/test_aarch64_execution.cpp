@@ -3906,6 +3906,55 @@ def replace_equal():
         EXPECT_TRUE(machine.reference_map(calls[1].reference_map_id()).empty());
     }
 
+    TEST(AArch64Execution, IncomingStackParameterSurvivesPollAndManagedCall)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        // The ninth argument at FP + 32 is dead. Only the tenth stays live.
+        for(size_t i = 0; i < 9; ++i)
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollInstruction>(entry);
+        builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{7});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        const StackLocation incoming(StackLocationKind::IncomingParameter, 40);
+        ASSERT_EQ(2u, machine.reference_map_count());
+        const auto instructions = machine.normal_entry_block()->instructions();
+        for(auto kind: {InstructionKind::PollWithRefMap,
+                        InstructionKind::ManagedCallWithRefMap})
+        {
+            auto stop =
+                std::ranges::find(instructions, kind, &Instruction::kind);
+            ASSERT_NE(instructions.end(), stop);
+            const auto roots =
+                machine.reference_map((*stop).reference_map_id());
+            ASSERT_EQ(1u, roots.size());
+            EXPECT_EQ(PhysicalLocation::stack(incoming), roots.front());
+        }
+        auto call = std::ranges::find(instructions,
+                                      InstructionKind::ManagedCallWithRefMap,
+                                      &Instruction::kind);
+        auto load = std::ranges::find(call, instructions.end(),
+                                      InstructionKind::RegisterLoadStack,
+                                      &Instruction::kind);
+        ASSERT_NE(instructions.end(), load);
+        auto reload = (*load).as<RegisterLoadStackInstruction>();
+        EXPECT_EQ(incoming, reload.source());
+        EXPECT_EQ(x0, reload.destination());
+    }
+
     TEST(AArch64Execution, ManagedCallReloadsTheMappedSpill)
     {
         StackHeapRoot<JitCodeObject> target =

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cassert>
+#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -106,8 +107,17 @@ namespace cl::jit
             }
             if(parameter_index >= PlatformIntegerArgumentRegisterCount)
             {
-                fatal("AArch64 allocation constraint bring-up does not "
-                      "support stack-passed entry parameters");
+                const size_t slot =
+                    FrameHeaderSize +
+                    (parameter_index - PlatformIntegerArgumentRegisterCount);
+                const StackLocation incoming(
+                    StackLocationKind::IncomingParameter,
+                    static_cast<int32_t>(slot * sizeof(Value)));
+                return InstructionAllocationConstraints(
+                    parameter, {},
+                    ResultConstraint{AccessTiming::Late,
+                                     LocationRequirement::fixed(
+                                         PhysicalLocation::stack(incoming))});
             }
             return InstructionAllocationConstraints(
                 parameter, {},
@@ -288,6 +298,20 @@ namespace cl::jit
         assert(graph.ir_level() == IRLevel::MachineSSA);
         const Block *entry = graph.normal_entry_block();
         assert(entry != nullptr);
+
+        // The last incoming parameter's FP displacement must fit in a
+        // StackLocation.
+        constexpr size_t max_slot =
+            std::numeric_limits<int32_t>::max() / sizeof(Value);
+        constexpr size_t max_parameters = PlatformIntegerArgumentRegisterCount +
+                                          (max_slot + 1 - FrameHeaderSize);
+        const size_t parameter_count =
+            graph.bytecode_state_order()
+                ? graph.bytecode_state_order()->n_parameters()
+                : entry->parameters().size();
+        if(parameter_count > max_parameters)
+            return Result<AllocationConstraints, RegisterAllocationError>::
+                error(RegisterAllocationError::FrameOffsetOverflow);
 
         std::vector<InstructionAllocationConstraints> overrides;
         overrides.reserve(entry->parameters().size() + graph.blocks().size());

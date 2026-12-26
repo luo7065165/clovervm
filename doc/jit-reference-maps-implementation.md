@@ -286,15 +286,30 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 10. Support stack-passed managed arguments
 
+### 10a. Accept incoming stack parameters
+
+- [x] For zero-based `i >= 8`, assign the callee parameter to
+  `IncomingParameter(32 + 8 * (i - 8))`. Preserve the frame header and
+  accumulator constraints. Keep the interpreter entry limit until adapters exist.
+- [x] Check that a live incoming parameter appears in poll and suspended
+  call maps and reloads from the same cell. Exclude dead parameters.
+
+### 10b. Size the outgoing argument area
+
 - [ ] Compute the maximum managed overflow count before assigning any
   call's constraints. Return the outgoing reservation separately from
   the spill extent in the allocated CFG.
+
+### 10c. Constrain outgoing arguments and clobbers
+
 - [ ] For zero-based `i >= 8`, use Early `OutgoingCallArgument(8 * (i - 8))`
-  in the caller and fixed `IncomingParameter(32 + 8 * (i - 8))` in the
-  callee. Keep the production interpreter entry limit until adapters exist.
+  in the caller. Remove the temporary managed call arity restriction.
 - [ ] Reserve every outgoing argument cell with a Late clobber at each
   mapped call, including native calls and managed calls with no overflow.
   Exclude alignment padding. Polls preserve the entire outgoing area.
+
+### 10d. Verify outgoing arguments through Machine IR
+
 - [ ] Allow live tagged outgoing cells in poll maps. Stage an argument
   before a poll and check that the map and the call's Early input name
   the same cell. Exclude dead cells and reject outgoing cells
@@ -302,6 +317,9 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 - [ ] Test a poll before the largest call, odd overflow counts, reuse
   across arities and staging on an incoming edge. Check that live incoming
   parameters and spills survive a nested call and no outgoing root survives.
+
+### 10e. Check the integrated Machine IR
+
 - [ ] Inspect a final Machine dump for both managed families, both native
   families and polls. Verify a staged argument can supply a side-exit
   operand while retaining its outgoing area identity through Machine IR.

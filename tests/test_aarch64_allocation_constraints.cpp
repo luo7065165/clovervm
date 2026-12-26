@@ -254,14 +254,16 @@ namespace cl::jit
     {
         test::VmTestContext context;
         CodeObject *code_object = context.compile_file(L"pass\n");
-        code_object->function_signature.n_parameters = 1;
+        code_object->function_signature.n_parameters = 10;
 
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
-        ParameterInstruction argument =
-            builder.emplace_parameter<ParameterInstruction>(entry);
+        std::vector<ParameterInstruction> arguments;
+        for(size_t i = 0; i < code_object->function_signature.n_parameters; ++i)
+            arguments.push_back(
+                builder.emplace_parameter<ParameterInstruction>(entry));
         std::array<Instruction, FrameHeaderSize> frame_header = {
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
@@ -272,21 +274,29 @@ namespace cl::jit
             builder.emplace_parameter<ParameterInstruction>(entry);
         ReturnInstruction return_instruction =
             builder.emplace_instruction<ReturnInstruction>(
-                entry, TaggedValueRef(argument), PointerRef(frame_header[0]),
-                TaggedValueRef(frame_header[2]), PointerRef(frame_header[3]));
+                entry, TaggedValueRef(arguments.front()),
+                PointerRef(frame_header[0]), TaggedValueRef(frame_header[2]),
+                PointerRef(frame_header[3]));
         ControlFlowGraph *graph = builder.finalize();
 
         auto constraints_result = make_aarch64_allocation_constraints(*graph);
         ASSERT_TRUE(constraints_result);
         const AllocationConstraints &constraints = constraints_result.value();
 
-        const InstructionAllocationConstraints *argument_constraints =
-            find_override(constraints, argument);
-        ASSERT_NE(nullptr, argument_constraints);
-        ASSERT_TRUE(argument_constraints->result_override().has_value());
-        EXPECT_EQ(x(0), argument_constraints->result_override()
-                            ->requirement.fixed_location()
-                            .reg());
+        for(size_t i = 0; i < arguments.size(); ++i)
+        {
+            const auto *argument = find_override(constraints, arguments[i]);
+            ASSERT_NE(nullptr, argument);
+            ASSERT_TRUE(argument->result_override());
+            const auto &result = *argument->result_override();
+            EXPECT_EQ(AccessTiming::Late, result.timing);
+            const PhysicalLocation expected =
+                i < 8 ? PhysicalLocation::reg(x(static_cast<uint8_t>(i)))
+                      : PhysicalLocation::stack(
+                            {StackLocationKind::IncomingParameter,
+                             i == 8 ? 32 : 40});
+            EXPECT_EQ(expected, result.requirement.fixed_location());
+        }
 
         const InstructionAllocationConstraints *accumulator_constraints =
             find_override(constraints, accumulator);
