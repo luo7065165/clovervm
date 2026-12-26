@@ -268,6 +268,23 @@ TEST(Codegen, class_keyword_arguments_are_compile_error)
         L"SyntaxError", L"class keyword arguments are not implemented yet");
 }
 
+TEST(Codegen, temporary_register_indexing_excludes_alignment_padding)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<registers>"));
+    CodeObjectBuilder::TemporaryReg pair(builder, 2,
+                                         RegisterAlignment::MethodCallFrame);
+    // The receiver must be aligned, so fp[-1] is padding.
+    EXPECT_EQ(-2, builder.frame_offset_for_register(pair[0]));
+    EXPECT_EQ(-3, builder.frame_offset_for_register(pair[1]));
+#ifndef NDEBUG
+    EXPECT_DEATH((void)pair[2], "index < n_regs");
+#endif
+}
+
 TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
 {
     test::VmTestContext context;
@@ -281,7 +298,7 @@ TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
     uint32_t pc;
     {
         CodeObjectBuilder::TemporaryReg t(builder, 128);
-        pc = builder.emit_mov(0, t + 127, 0).value();
+        pc = builder.emit_mov(0, t[127], 0).value();
         builder.emit_return(0).value();
     }
     CodeObject *code = builder.finalize().value();

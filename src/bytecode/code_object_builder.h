@@ -6,6 +6,7 @@
 #include "object_model/typed_value.h"
 #include "runtime/thread_state.h"
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <unordered_map>
 #include <utility>
@@ -168,6 +169,11 @@ namespace cl
             ~TemporaryReg();
 
             operator RegisterIndex() const { return reservation.semantic_reg; }
+            RegisterIndex operator[](size_t index) const
+            {
+                assert(index < n_regs);
+                return reservation.semantic_reg + RegisterIndex(index);
+            }
 
         private:
             CodeObjectBuilder *builder;
