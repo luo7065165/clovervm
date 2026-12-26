@@ -76,6 +76,25 @@ namespace cl
         }
     }
 
+    TEST(BitSetVector, SubtractRemovesOnlyCommonBits)
+    {
+        BitSetVector sets(2, 129);
+        sets[0].set(63);
+        sets[0].set(64);
+        sets[0].set(128);
+        sets[1].set(0);
+        sets[1].set(63);
+        sets[1].set(128);
+        sets[0].subtract(sets[1]);
+        EXPECT_FALSE(sets.test(0, 0));
+        EXPECT_FALSE(sets.test(0, 63));
+        EXPECT_TRUE(sets.test(0, 64));
+        EXPECT_FALSE(sets.test(0, 128));
+        EXPECT_TRUE(sets.test(1, 63));
+        sets[0].subtract(sets[0]);
+        EXPECT_FALSE(sets.test(0, 64));
+    }
+
     TEST(BitSetVector, ZeroWidthRows)
     {
         BitSetVector sets(2, 0);
@@ -83,6 +102,7 @@ namespace cl
         sets[0].copy_from(sets[1]);
         sets[0] |= sets[1];
         sets[0] &= sets[1];
+        sets[0].subtract(sets[1]);
         EXPECT_EQ(sets[0], sets[1]);
     }
 
@@ -100,6 +120,8 @@ namespace cl
         BitSetVector wide(1, 66);
         EXPECT_DEATH(narrow[0].set(65), "bit < bit_count_");
         EXPECT_DEATH(narrow[0] |= wide[0], "bit_count_ == other.bit_count_");
+        EXPECT_DEATH(narrow[0].subtract(wide[0]),
+                     "bit_count_ == other.bit_count_");
     }
 #endif
 

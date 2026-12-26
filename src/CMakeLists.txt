@@ -237,6 +237,8 @@ add_library(libclovervm_objects OBJECT
     jit/block_order.h
     jit/block_parameter_join.cpp
     jit/block_parameter_join.h
+    jit/bytecode_temporary_liveness.cpp
+    jit/bytecode_temporary_liveness.h
     jit/cfg_verifier.cpp
     jit/cfg_materializer.cpp
     jit/cfg_verifier.h

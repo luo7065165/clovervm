@@ -60,6 +60,13 @@ namespace cl
             return *this;
         }
 
+        void subtract(BitSetView other)
+        {
+            assert(bit_count_ == other.bit_count_);
+            for(size_t i = 0; i < words_.size(); ++i)
+                words_[i] &= ~other.words_[i];
+        }
+
         bool operator==(BitSetView other) const
         {
             return bit_count_ == other.bit_count_ &&
