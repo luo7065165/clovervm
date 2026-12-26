@@ -294,6 +294,9 @@ add_library(libclovervm_objects OBJECT
     jit/machine_address.h
     jit/machine_address_internal.h
     jit/machine_code_emitter.h
+    jit/machine_ssa_lowering.cpp
+    jit/machine_ssa_lowering.h
+    jit/machine_ssa_lowering_internal.h
     jit/platform_code_memory.h
     jit/physical_register.cpp
     jit/physical_register.h
@@ -305,8 +308,6 @@ add_library(libclovervm_objects OBJECT
     jit/side_exit_region.cpp
     jit/side_exit_region.h
     jit/side_exit_region_id.h
-    jit/side_exit_lowering.cpp
-    jit/side_exit_lowering.h
     jit/standard_code_memory.cpp
     jit/standard_code_memory.h
     jit/materializer_composition.cpp

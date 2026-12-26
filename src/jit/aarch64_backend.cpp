@@ -7,8 +7,8 @@
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
 #include "jit/jit_compiler.h"
+#include "jit/machine_ssa_lowering.h"
 #include "jit/regalloc/allocator.h"
-#include "jit/side_exit_lowering.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -28,9 +28,7 @@ namespace cl::jit
         if(!stubs)
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(
                 stubs.error());
-        SunkInstructionIds sunk_instructions =
-            select_side_exit_sunk_instructions(graph);
-        auto lowering = lower_side_exits(session, graph, sunk_instructions);
+        auto lowering = lower_to_machine_ssa(session, graph);
         if(!lowering)
         {
             return Result<AArch64CompiledCode, AArch64CompilationError>::error(

@@ -30,7 +30,7 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 1. Separate lowering from emission
 
-- [ ] Generalize [side-exit lowering](../src/jit/side_exit_lowering.cpp)
+- [x] Generalize [side-exit lowering](../src/jit/machine_ssa_lowering.cpp)
   into `lower_to_machine_ssa(session, graph)`. Select sunk instructions
   and plan exits against the original Core graph inside the pass. Commit
   one rewrite and update existing callers.
