@@ -13,7 +13,7 @@ landing order. The prerequisites show which changes actually need one another.
 | Step | Prerequisites | Commit |
 |---|---|---|
 | [1. Separate lowering from emission](#1-separate-lowering-from-emission) | None | `a82d96ed`, `344d8eb7` |
-| [2. Give stack areas distinct identities](#2-give-stack-areas-distinct-identities) | None | — |
+| [2. Give stack areas distinct identities](#2-give-stack-areas-distinct-identities) | None | 2a `e0677466`, 2b pending |
 | [3. Support fixed stack clobbers](#3-support-fixed-stack-clobbers) | 2 | — |
 | [4. Compute reference maps during publication](#4-compute-reference-maps-during-publication) | 2 | — |
 | [5. Carry maps between graphs](#5-carry-maps-between-graphs) | 4 | — |
@@ -46,28 +46,35 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 2. Give stack areas distinct identities
 
-- [ ] Rename `LocalOrTemporary` to `FrameHeader` in [physical locations](../src/jit/physical_location.h),
+### 2a. Preserve area identity through allocation and transfer resolution
+
+- [x] Rename `LocalOrTemporary` to `FrameHeader` in [physical locations](../src/jit/physical_location.h),
   entry constraints, instruction encoding, printing and all fixtures.
   Keep incoming parameters, spills and header fields FP-relative. Only
   outgoing arguments use the managed call-time SP.
-- [ ] Include area in equality, hashing, [transfer storage](../src/jit/transfer_storage.h),
+- [x] Include area in equality, hashing, [transfer storage](../src/jit/transfer_storage.h),
   occupancy, fixed-cell validation, overlap checks and feasibility. Sort
   extents by area before offset. Preserve same-area aliasing and the
-  existing negative spill offsets.
-- [ ] In [`emit_copies`](../src/jit/cfg_materializer.cpp), call `fatal` on a
-  resolved store into the header in Debug and Release. Allow header loads,
-  eliminated identity copies and explicit backend link-register saves.
-- [ ] Extend [Lean storage equality](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
+  existing negative spill offsets. Reject fixed spill requirements so
+  only the allocator can create spill slots.
+- [x] Extend [Lean storage equality](../proofs/jit/CloverJIT/Allocation/Feasibility.lean)
   and [frame layout](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean)
   to preserve the area across typed accesses to the same cell. Update
   concrete targets, examples and proofs.
-- [ ] Carry area through the C++ and Lean encoders, decoders and storage
+- [x] Carry area through the C++ and Lean encoders, decoders and storage
   projections in both differential suites. Update the [Python comparator](../tests/allocation_differential/compare.py)
   and [fixture generator](../tests/materializer_differential/strategies.py).
-- [ ] Use synthetic transfers to check that incoming and outgoing cells
+- [x] Use synthetic transfers to check that incoming and outgoing cells
   at offset 32 require a copy, while a same-cell move disappears. Keep
-  a spill at −8 live. Force a mixed join and a split that would write a
-  header field. Verify both fault and a field-preserving join succeeds.
+  a spill at −8 live.
+
+### 2b. Protect the frame header during materialization
+
+- [ ] In [`emit_copies`](../src/jit/cfg_materializer.cpp), call `fatal` on a
+  resolved store into the header in Debug and Release. Allow header loads,
+  eliminated identity copies and explicit backend link-register saves.
+- [ ] Force a mixed join and a split that would write a header field.
+  Verify both fault and a field-preserving join succeeds.
 
 ## 3. Support fixed stack clobbers
 
