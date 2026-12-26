@@ -268,6 +268,51 @@ TEST(Codegen, class_keyword_arguments_are_compile_error)
         L"SyntaxError", L"class keyword arguments are not implemented yet");
 }
 
+TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+        context.thread(), nullptr);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), scope,
+        context.vm().get_or_create_interned_string_value(L"<registers>"));
+    builder.configure_positional_function(123);  // Padded to 124.
+    uint32_t pc;
+    {
+        CodeObjectBuilder::TemporaryReg t(builder, 128);
+        pc = builder.emit_mov(0, t + 127, 0).value();
+        builder.emit_return(0).value();
+    }
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction mov = decode_instruction(*code, pc);
+    ASSERT_EQ(1u, mov.sources().size());
+    ASSERT_EQ(1u, mov.destinations().size());
+    EXPECT_EQ(127, mov.sources()[0].frame_offset);
+    EXPECT_EQ(-128, mov.destinations()[0].frame_offset);
+}
+
+TEST(Codegen, register_operand_overflow_propagates_from_nested_function)
+{
+    std::wstring source = L"def f():\n";
+    for(int32_t idx = 0; idx < 129; ++idx)
+        source += L"    local" + std::to_wstring(idx) + L" = 1\n";
+    test::VmTestContext context;
+    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
+                                      L"Register operand out of range");
+}
+
+TEST(Codegen, parameter_operand_overflow_throws)
+{
+    std::wstring source = L"def f(p0";
+    for(int32_t idx = 1; idx < 125; ++idx)
+        source += L", p" + std::to_wstring(idx);
+    source += L"):\n    return p1\n";
+    test::VmTestContext context;
+    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
+                                      L"Register operand out of range");
+}
+
 TEST(Codegen, bytecode_constant_index_overflow_throws)
 {
     std::wstring source;

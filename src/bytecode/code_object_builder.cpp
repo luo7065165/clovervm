@@ -8,6 +8,7 @@
 #include <exception>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace cl
 {
@@ -291,6 +292,16 @@ namespace cl
         return get_local_scope_ptr()->size();
     }
 
+    Expected<uint8_t>
+    CodeObjectBuilder::encode_register_operand(RegisterIndex reg) const
+    {
+        int32_t offset = frame_offset_for_register(reg);
+        if(!std::in_range<int8_t>(offset))
+            return Expected<uint8_t>::raise_exception(
+                thread, L"SystemError", L"Register operand out of range");
+        return Expected<uint8_t>::ok(uint8_t(offset));
+    }
+
     bool CodeObjectBuilder::is_call_frame_aligned_register(
         RegisterIndex first_arg_reg) const
     {
@@ -353,7 +364,7 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_module_global_read_cache());
         uint32_t result = CL_TRY(emit_opcode_constant_idx_cache_idx(
             source_offset, Bytecode::LdaGlobalTo, name_idx, cache_idx));
-        emplace_back(source_offset, encode_reg(dst_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(dst_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -445,7 +456,7 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::MovSmi));
-        emplace_back(source_offset, encode_reg(dst_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(dst_reg)));
         emplace_back(source_offset, uint8_t(smi));
         return Expected<uint32_t>::ok(result);
     }
@@ -649,8 +660,10 @@ namespace cl
             source_offset,
             uint8_t(Bytecode::CreateFunctionWithDefaultsAndClosure));
         emplace_back(source_offset, code_idx);
-        emplace_back(source_offset, encode_reg(defaults_reg));
-        emplace_back(source_offset, encode_reg(closure_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(defaults_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(closure_reg)));
         return Expected<uint32_t>::ok(offset);
     }
 
@@ -701,10 +714,11 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::AddCallKeyword));
-        emplace_back(source_offset, encode_reg(callable_reg));
-        emplace_back(source_offset, encode_reg(dict_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(callable_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(dict_reg)));
         emplace_back(source_offset, name_const);
-        emplace_back(source_offset, encode_reg(value_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
         return Expected<uint32_t>::ok(result);
     }
     Expected<uint32_t> CodeObjectBuilder::emit_dict_next_entry(
@@ -713,9 +727,10 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictNextEntry));
-        emplace_back(source_offset, encode_reg(source_reg));
-        emplace_back(source_offset, encode_reg(index_reg));
-        emplace_back(source_offset, encode_reg(entry_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(source_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(index_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(entry_reg)));
         return Expected<uint32_t>::ok(result);
     }
     Expected<uint32_t>
@@ -725,10 +740,11 @@ namespace cl
     {
         uint32_t result = emplace_back(
             source_offset, uint8_t(Bytecode::DictTryStringKeyedInsertIfAbsent));
-        emplace_back(source_offset, encode_reg(dict_reg));
-        emplace_back(source_offset, encode_reg(key_reg));
-        emplace_back(source_offset, encode_reg(value_reg));
-        emplace_back(source_offset, encode_reg(result_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(dict_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(key_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(result_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -784,8 +800,8 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::CreateTernarySlice));
-        emplace_back(source_offset, encode_reg(start_reg));
-        emplace_back(source_offset, encode_reg(stop_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(start_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(stop_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -868,7 +884,8 @@ namespace cl
         }
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
         uint32_t result = emplace_back(source_offset, uint8_t(opcode));
-        emplace_back(source_offset, encode_reg(first_arg_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_arg_reg)));
         emplace_back(source_offset, name_idx);
         emplace_back(source_offset, cache_idx);
         emplace_back(source_offset, missing_exception_type_idx);
@@ -883,7 +900,8 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::GetItem));
-        emplace_back(source_offset, encode_reg(receiver_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }
@@ -896,8 +914,9 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::GetItemFrom));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(key_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(key_reg)));
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }
@@ -910,8 +929,9 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::SetItem));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(value_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }
@@ -923,7 +943,8 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DelItem));
-        emplace_back(source_offset, encode_reg(receiver_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }
@@ -1043,7 +1064,7 @@ namespace cl
     {
         assert(op != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(op));
-        emplace_back(source_offset, encode_reg(lhs_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(lhs_reg)));
         CL_TRY(emit_operator_cache_suffix(source_offset, format));
         return Expected<uint32_t>::ok(result);
     }
@@ -1066,8 +1087,10 @@ namespace cl
     {
         assert(op == Bytecode::TernaryPow);
         uint32_t result = emplace_back(source_offset, uint8_t(op));
-        emplace_back(source_offset, encode_reg(operand0_reg));
-        emplace_back(source_offset, encode_reg(operand1_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(operand0_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(operand1_reg)));
         uint8_t cache_idx = CL_TRY(allocate_operator_cache());
         emplace_back(source_offset, cache_idx);
         CL_TRY(emit_opcode(source_offset,
@@ -1098,10 +1121,13 @@ namespace cl
     {
         uint32_t result = emplace_back(
             source_offset, uint8_t(Bytecode::DictTryStringKeyedSetDefault));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(key_reg));
-        emplace_back(source_offset, encode_reg(default_reg));
-        emplace_back(source_offset, encode_reg(result_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(key_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(default_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(result_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1111,9 +1137,11 @@ namespace cl
     {
         uint32_t result = emplace_back(
             source_offset, uint8_t(Bytecode::DictTryStringKeyedPop));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(key_reg));
-        emplace_back(source_offset, encode_reg(result_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(key_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(result_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1123,9 +1151,12 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictProbeStart));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(generation_reg));
-        emplace_back(source_offset, encode_reg(hash_idx_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(generation_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(hash_idx_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1136,8 +1167,10 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictProbeForLookup));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(hash_idx_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(hash_idx_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1148,8 +1181,10 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictProbeForInsert));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(hash_idx_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(hash_idx_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1184,11 +1219,16 @@ namespace cl
     {
         uint32_t result = emplace_back(
             source_offset, uint8_t(Bytecode::DictEntryStillMatches));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(generation_reg));
-        emplace_back(source_offset, encode_reg(hash_idx_reg));
-        emplace_back(source_offset, encode_reg(entry_idx_reg));
-        emplace_back(source_offset, encode_reg(candidate_key_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(generation_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(hash_idx_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(entry_idx_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(candidate_key_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1207,12 +1247,15 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictInsertNew));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(hash_idx_reg));
-        emplace_back(source_offset, encode_reg(first_tombstone_idx_reg));
-        emplace_back(source_offset, encode_reg(hash_reg));
-        emplace_back(source_offset, encode_reg(key_reg));
-        emplace_back(source_offset, encode_reg(value_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(hash_idx_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_tombstone_idx_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(hash_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(key_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1222,9 +1265,11 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictOverwriteEntry));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(entry_idx_reg));
-        emplace_back(source_offset, encode_reg(value_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(entry_idx_reg)));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(value_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1235,8 +1280,10 @@ namespace cl
     {
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::DictDeleteEntry));
-        emplace_back(source_offset, encode_reg(receiver_reg));
-        emplace_back(source_offset, encode_reg(hash_idx_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(receiver_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(hash_idx_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1350,9 +1397,12 @@ namespace cl
         assert(containers_reg + 1 < first_arg_reg);
         uint8_t cache_idx = CL_TRY(allocate_expanded_call_cache());
         uint32_t result = emplace_back(source_offset, uint8_t(opcode));
-        emplace_back(source_offset, encode_reg(target_reg));
-        emplace_back(source_offset, encode_reg(containers_reg));
-        emplace_back(source_offset, encode_reg(first_arg_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(target_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(containers_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_arg_reg)));
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
     }
@@ -1366,8 +1416,10 @@ namespace cl
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::CallPositional));
         uint8_t cache_idx = CL_TRY(allocate_function_call_cache());
-        emplace_back(source_offset, encode_reg(callable_reg));
-        emplace_back(source_offset, encode_reg(first_arg_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(callable_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_arg_reg)));
         emplace_back(source_offset, argc);
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
@@ -1384,10 +1436,13 @@ namespace cl
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::CallKeyword));
         uint8_t cache_idx = CL_TRY(allocate_keyword_call_cache());
-        emplace_back(source_offset, encode_reg(callable_reg));
-        emplace_back(source_offset, encode_reg(first_arg_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(callable_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_arg_reg)));
         emplace_back(source_offset, n_pos_args);
-        emplace_back(source_offset, encode_reg(first_kw_value_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_kw_value_reg)));
         emplace_back(source_offset, n_kw_args);
         emplace_back(source_offset, keyword_names_idx);
         emplace_back(source_offset, cache_idx);
@@ -1401,7 +1456,7 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_function_call_cache());
         uint32_t result = emplace_back(source_offset,
                                        uint8_t(Bytecode::CallMethodPositional));
-        emplace_back(source_offset, encode_reg(pair_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(pair_reg)));
         emplace_back(source_offset, n_pos_args);
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
@@ -1417,9 +1472,10 @@ namespace cl
         uint8_t cache_idx = CL_TRY(allocate_keyword_call_cache());
         uint32_t result =
             emplace_back(source_offset, uint8_t(Bytecode::CallMethodKeyword));
-        emplace_back(source_offset, encode_reg(pair_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(pair_reg)));
         emplace_back(source_offset, n_pos_args);
-        emplace_back(source_offset, encode_reg(first_kw_value_reg));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(first_kw_value_reg)));
         emplace_back(source_offset, n_kw_args);
         emplace_back(source_offset, keyword_names_idx);
         emplace_back(source_offset, cache_idx);
@@ -1695,7 +1751,7 @@ namespace cl
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
         emplace_back(source_offset, constant_idx);
-        emplace_back(source_offset, encode_reg(reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1706,7 +1762,7 @@ namespace cl
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
         emplace_back(source_offset, constant_idx);
-        emplace_back(source_offset, encode_reg(reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         emplace_back(source_offset, argc);
         return Expected<uint32_t>::ok(result);
     }
@@ -1731,7 +1787,7 @@ namespace cl
             }
         }
         uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, encode_reg(reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1741,7 +1797,7 @@ namespace cl
     {
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, encode_reg(reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         emplace_back(source_offset, n_regs);
         return Expected<uint32_t>::ok(result);
     }
@@ -1762,7 +1818,7 @@ namespace cl
     {
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, encode_reg(reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         emplace_back(source_offset, constant_idx);
         emplace_back(source_offset, cache_idx);
         return Expected<uint32_t>::ok(result);
@@ -1775,8 +1831,9 @@ namespace cl
     {
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, encode_reg(first_reg));
-        emplace_back(source_offset, encode_reg(second_reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(first_reg)));
+        emplace_back(source_offset,
+                     CL_TRY(encode_register_operand(second_reg)));
         return Expected<uint32_t>::ok(result);
     }
 
@@ -1787,7 +1844,7 @@ namespace cl
     {
         assert(c != Bytecode::Invalid);
         uint32_t result = emplace_back(source_offset, uint8_t(c));
-        emplace_back(source_offset, encode_reg(reg));
+        emplace_back(source_offset, CL_TRY(encode_register_operand(reg)));
         uint32_t pos = code_obj->code.size();
         emplace_back(source_offset, 0);
         emplace_back(source_offset, 0);

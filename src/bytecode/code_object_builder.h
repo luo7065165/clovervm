@@ -691,10 +691,8 @@ namespace cl
                                      JumpTarget &target);
         void set_int16(uint32_t pos, int16_t v);
         void set_uint16(uint32_t pos, uint16_t v);
-        uint8_t encode_reg(RegisterIndex reg) const
-        {
-            return uint8_t(frame_offset_for_register(reg));
-        }
+        [[nodiscard]] Expected<uint8_t>
+        encode_register_operand(RegisterIndex reg) const;
         void emit_enter(uint32_t source_offset);
         void set_exception_table_start_pc(uint32_t entry_idx, uint32_t pc);
         void set_exception_table_end_pc(uint32_t entry_idx, uint32_t pc);

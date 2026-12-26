@@ -4113,8 +4113,7 @@ namespace cl
     {
         uint32_t source_offset = av.source_offsets[function_idx];
         int32_t body_idx = av.children[function_idx][1];
-        bool has_cells = !analysis.free_bindings.empty();
-        if(has_cells)
+        if(!analysis.free_bindings.empty())
         {
             code_obj->set_n_freevars(uint32_t(analysis.free_bindings.size()));
             CL_TRY(code_obj->emit_copy_free_vars(source_offset));
@@ -4123,7 +4122,6 @@ namespace cl
         {
             if(binding.scope == BindingScope::Cell)
             {
-                has_cells = true;
                 CL_TRY(code_obj->emit_make_cell(source_offset,
                                                 binding.local_slot_idx));
             }
@@ -4139,16 +4137,7 @@ namespace cl
             CL_TRY(code_obj->emit_lda_none(source_offset));
             CL_TRY(code_obj->emit_return(source_offset));
         }
-        CodeObject *code = CL_TRY(code_obj->finalize());
-        if(has_cells && (code->highest_parameter_offset() > INT8_MAX ||
-                         code->get_padded_n_ordinary_below_frame_slots() >=
-                             uint32_t(-INT8_MIN)))
-        {
-            return Expected<CodeObject *>::raise_exception(
-                thread, L"SyntaxError",
-                L"closure frame exceeds bytecode register range");
-        }
-        return Expected<CodeObject *>::ok(code);
+        return code_obj->finalize();
     }
 
     Expected<CodeObject *> AstCodegen::run_class_body(uint32_t source_offset,

@@ -1293,6 +1293,17 @@ TEST(Interpreter, lexical_captures_across_class_bodies_are_rejected)
                         L"closures across class bodies are not supported");
 }
 
+TEST(Interpreter, lexical_capture_can_use_last_encodable_temporary)
+{
+    // 126 locals and the nested function leave fp[-128] for its closure tuple.
+    std::wstring source = L"def outer():\n";
+    for(int index = 0; index < 126; ++index)
+        source += L"    v" + std::to_wstring(index) + L" = 1\n";
+    source += L"    def read(): return v125\n    return read\nouter()()\n";
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
+}
+
 TEST(Interpreter, lexical_captures_respect_bytecode_register_range)
 {
     std::wstring source = L"def outer():\n";
@@ -1301,8 +1312,8 @@ TEST(Interpreter, lexical_captures_respect_bytecode_register_range)
         source += L"    v" + std::to_wstring(index) + L" = 1\n";
     }
     source += L"    def read(): return v129\n    return read\n";
-    expect_python_error(source.c_str(), L"SyntaxError",
-                        L"closure frame exceeds bytecode register range");
+    expect_python_error(source.c_str(), L"SystemError",
+                        L"Register operand out of range");
 }
 
 TEST(Interpreter, copy_free_vars_is_emitted_only_for_incoming_captures)
