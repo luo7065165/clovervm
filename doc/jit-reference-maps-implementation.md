@@ -272,10 +272,11 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 9c. Assign managed call registers
 
-- [ ] Apply the common mapped-call register reservations to both families.
+- [x] Apply the common mapped-call register reservations to both families.
   Use Early `x0`–`x7` for ordinary arguments, Early `x20` only for the
   closure and Late `x0` for the result. Clobber `x20` and `x24` Late.
-  Reject managed overflow recoverably until step 10.
+  Return `UnsupportedManagedCallArity` for more than eight ordinary
+  arguments until step 10.
 
 ### 9d. Test managed call boundaries
 

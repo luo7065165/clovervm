@@ -159,6 +159,12 @@ managed return CodeObject -> FixedLocation(x24)
 managed previous fp     -> AnyLocation
 ```
 
+Ordinary arguments are Early uses. Only a closure call has an additional
+Early input in `x20` for the closure tuple. Both families define their
+result Late in `x0`. Until stack arguments are implemented, constraint
+construction returns `UnsupportedManagedCallArity` when there are more
+than eight ordinary arguments. The closure does not count toward this limit.
+
 For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.
 The caller stores at that offset from its managed call-time SP. The

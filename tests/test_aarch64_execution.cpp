@@ -23,6 +23,7 @@
 #include "jit/machine_address_internal.h"
 #include "jit/regalloc/allocator.h"
 #include "jit_assignment_test_support.h"
+#include "jit_managed_call_test_support.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/root.h"
 #include "object_model/cell.h"
@@ -3780,6 +3781,35 @@ def replace_equal():
                                               cache, no_side_exit_thunk());
         ASSERT_FALSE(emission);
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+    }
+
+    TEST(AArch64Execution, RejectsManagedCallsWithNineOrdinaryArguments)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        for(auto kind:
+            {InstructionKind::ManagedCall, InstructionKind::ManagedClosureCall})
+        {
+            CompilationSession session{test::compiler_thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            TaggedValueRef input(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            std::vector<TaggedValueRef> args(9, input);
+            if(kind == InstructionKind::ManagedCall)
+                builder.emplace_instruction<ManagedCallInstruction>(
+                    entry, args, target.get(), BytecodePCOffset{7});
+            else
+                builder.emplace_instruction<ManagedClosureCallInstruction>(
+                    entry, input, args, target.get(), BytecodePCOffset{7});
+            builder.emplace_instruction<BareReturnInstruction>(entry, input);
+            auto *graph = builder.finalize();
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+            ASSERT_FALSE(allocation);
+            EXPECT_EQ(RegisterAllocationError::UnsupportedManagedCallArity,
+                      std::get<RegisterAllocationError>(allocation.error()));
+        }
     }
 
     TEST(AArch64Execution, MappedNativeCallArgumentRegisterLimit)

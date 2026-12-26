@@ -4,6 +4,7 @@
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/regalloc/live_range_scanner.h"
+#include "jit_managed_call_test_support.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
@@ -12,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <vector>
 
 namespace cl::jit
 {
@@ -43,6 +45,38 @@ namespace cl::jit
                 expect(v(number), AllocationType::SIMD64);
             for(uint8_t number = 16; number <= 29; ++number)
                 expect(v(number), AllocationType::SIMD64);
+        }
+
+        void expect_mapped_call_boundary(
+            const AllocationConstraints &constraints,
+            const InstructionAllocationConstraints &boundary)
+        {
+            ASSERT_TRUE(boundary.result_override());
+            EXPECT_EQ(AccessTiming::Late, boundary.result_override()->timing);
+            EXPECT_EQ(PhysicalLocation::reg(x(0)),
+                      boundary.result_override()->requirement.fixed_location());
+
+            const auto &clobbers = boundary.clobbers();
+            size_t expected = 0;
+            for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+            {
+                for(PhysicalRegister reg:
+                    constraints.target().register_class(cls).allocation_order())
+                {
+                    if(reg == x(0))
+                        continue;
+                    ++expected;
+                    auto found =
+                        std::ranges::find(clobbers, PhysicalLocation::reg(reg),
+                                          &Clobber::location);
+                    ASSERT_NE(clobbers.end(), found);
+                    EXPECT_EQ(cls == RegisterClass::GPR
+                                  ? AllocationType::GPR64Raw
+                                  : AllocationType::SIMD64,
+                              found->type);
+                }
+            }
+            EXPECT_EQ(expected, clobbers.size());
         }
 
         const InstructionAllocationConstraints *
@@ -389,30 +423,66 @@ namespace cl::jit
         EXPECT_EQ(AccessTiming::Early, argument.timing);
         EXPECT_EQ(PhysicalLocation::reg(x(1)),
                   argument.requirement.fixed_location());
-        ASSERT_TRUE(boundary->result_override());
-        EXPECT_EQ(AccessTiming::Late, boundary->result_override()->timing);
-        EXPECT_EQ(PhysicalLocation::reg(x(0)),
-                  boundary->result_override()->requirement.fixed_location());
+        expect_mapped_call_boundary(constraints, *boundary);
+    }
 
-        const auto &clobbers = boundary->clobbers();
-        size_t expected = 0;
-        for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+    TEST(AArch64AllocationConstraints,
+         AssignsManagedArgumentsIndependentlyOfClosure)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef closure(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        std::vector<TaggedValueRef> arguments;
+        for(int i = 0; i < 8; ++i)
+            arguments.push_back(
+                emplace_constant(builder, entry, Value::from_smi(i)));
+        std::vector<Instruction> calls;
+        for(size_t arity: {0u, 1u, 8u})
         {
-            for(PhysicalRegister reg:
-                constraints.target().register_class(cls).allocation_order())
-            {
-                if(reg == x(0))
-                    continue;
-                ++expected;
-                auto found = std::ranges::find(
-                    clobbers, PhysicalLocation::reg(reg), &Clobber::location);
-                ASSERT_NE(clobbers.end(), found);
-                EXPECT_EQ(cls == RegisterClass::GPR ? AllocationType::GPR64Raw
-                                                    : AllocationType::SIMD64,
-                          found->type);
-            }
+            auto args = std::span(arguments).first(arity);
+            calls.push_back(
+                builder.emplace_instruction<ManagedCallWithRefMapInstruction>(
+                    entry, args, target.get(), BytecodePCOffset{7},
+                    builder.emplace_reference_map()));
+            calls.push_back(builder.emplace_instruction<
+                            ManagedClosureCallWithRefMapInstruction>(
+                entry, closure, args, target.get(), BytecodePCOffset{9},
+                builder.emplace_reference_map()));
         }
-        EXPECT_EQ(expected, clobbers.size());
+        builder.emplace_instruction<BareReturnInstruction>(entry, closure);
+        const auto &graph = *builder.finalize();
+        auto result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(result);
+        const auto &constraints = result.value();
+        ASSERT_TRUE(regalloc::scan_live_ranges(graph, constraints));
+        for(Instruction call: calls)
+        {
+            SCOPED_TRACE(call.id().value());
+            const auto *boundary = find_override(constraints, call);
+            ASSERT_NE(nullptr, boundary);
+            const auto &inputs = boundary->input_overrides();
+            ASSERT_EQ(call.operand_count(), inputs.size());
+            const bool has_closure =
+                call.kind() == InstructionKind::ManagedClosureCallWithRefMap;
+            uint8_t argument_register = 0;
+            for(size_t i = 0; i < inputs.size(); ++i)
+            {
+                const auto &input = inputs[i];
+                EXPECT_EQ(i, input.operand_index);
+                EXPECT_EQ(AccessTiming::Early, input.timing);
+                ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
+                          input.requirement.kind());
+                const PhysicalRegister expected =
+                    has_closure && i == 0 ? x(20) : x(argument_register++);
+                EXPECT_EQ(PhysicalLocation::reg(expected),
+                          input.requirement.fixed_location());
+            }
+            expect_mapped_call_boundary(constraints, *boundary);
+        }
     }
 
     TEST(AArch64AllocationConstraints, ConstrainsBoxF64StubBoundary)

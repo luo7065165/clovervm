@@ -11,6 +11,7 @@ namespace cl::jit
         FrameOffsetOverflow,
         UnsupportedEntryArity,
         UnsupportedNativeCallArity,
+        UnsupportedManagedCallArity,
         UnsatisfiableRegisterConstraints,
     };
 }  // namespace cl::jit

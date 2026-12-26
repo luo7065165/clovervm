@@ -187,6 +187,35 @@ namespace cl::jit
             return result;
         }
 
+        InstructionAllocationConstraints managed_call_constraints(
+            Instruction instruction, uint32_t first_argument,
+            std::vector<ProgramValueUseConstraint> input_overrides)
+        {
+            if(instruction.kind() ==
+               InstructionKind::ManagedClosureCallWithRefMap)
+            {
+                input_overrides.emplace_back(
+                    ManagedClosureCallWithRefMapInstruction::
+                        closure_operand_index,
+                    AccessTiming::Early,
+                    LocationRequirement::fixed(PhysicalLocation::reg(gpr(20))));
+            }
+            for(uint32_t index = first_argument;
+                index < instruction.operand_count(); ++index)
+            {
+                input_overrides.emplace_back(
+                    index, AccessTiming::Early,
+                    LocationRequirement::fixed(PhysicalLocation::reg(
+                        gpr(static_cast<uint8_t>(index - first_argument)))));
+            }
+            return InstructionAllocationConstraints(
+                instruction, std::move(input_overrides),
+                ResultConstraint{
+                    AccessTiming::Late,
+                    LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
+                {}, call_clobbers(CallBoundary::Mapped));
+        }
+
         InstructionAllocationConstraints native_call_constraints(
             Instruction instruction,
             std::vector<ProgramValueUseConstraint> input_overrides)
@@ -411,6 +440,32 @@ namespace cl::jit
                     {
                         overrides.push_back(bare_return_constraints(
                             return_instruction, std::move(input_overrides)));
+                        break;
+                    }
+
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        ManagedCallWithRefMap)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        ManagedClosureCallWithRefMap)
+                    {
+                        using Call = ManagedCallWithRefMapInstruction;
+                        using ClosureCall =
+                            ManagedClosureCallWithRefMapInstruction;
+                        const uint32_t first_argument =
+                            ClosureCall::accepts_kind(instruction.kind())
+                                ? ClosureCall::arguments_operand_index
+                                : Call::arguments_operand_index;
+                        if(instruction.operand_count() - first_argument >
+                           PlatformIntegerArgumentRegisterCount)
+                        {
+                            return Result<AllocationConstraints,
+                                          RegisterAllocationError>::
+                                error(RegisterAllocationError::
+                                          UnsupportedManagedCallArity);
+                        }
+                        overrides.push_back(managed_call_constraints(
+                            instruction, first_argument,
+                            std::move(input_overrides)));
                         break;
                     }
 
