@@ -174,12 +174,15 @@ ABI. Step 3 can land any time after step 2 and before step 10.
   Reject mapped instructions in the [emitter preflight](../src/jit/aarch64_cfg_emitter.cpp)
   with `JitCodeError::UnsupportedInstruction` in both builds.
 
-### 6e. Test control flow and relocation
+### 6e. Check poll maps and materialized transfers
 
-- [ ] Build MachineSSA directly. Clone, remove and reorder polls. Check a
-  surviving empty map, an invalid ID with zero roots and a graph with all
-  polls removed. Simulate relocation through a register swap, a join,
-  a loop backedge and a reload under pressure. Leave stale copies untouched.
+- [x] Build MachineSSA directly. Check fresh IDs for additional polls,
+  reordered IDs, a surviving empty map, an invalid ID with zero roots
+  and a graph with all polls removed.
+- [x] Check the exact roots at a diamond join and a loop header. Inspect
+  both incoming paths and the register swap on the backedge.
+- [x] Force a spill across a poll. Match the mapped slot to the store
+  before the poll and the reload feeding the return.
 
 ## 7. Lower Core polls
 
@@ -241,8 +244,8 @@ ABI. Step 3 can land any time after step 2 and before step 10.
   mapped call, including native calls and managed calls with no overflow.
   Exclude alignment padding. Polls preserve the entire outgoing area.
 - [ ] Allow live tagged outgoing cells in poll maps. Stage an argument
-  before a poll, simulate relocation in its cell and check that the call
-  reads the updated value. Exclude dead cells and reject outgoing cells
+  before a poll and check that the map and the call's Early input name
+  the same cell. Exclude dead cells and reject outgoing cells
   in suspended caller maps.
 - [ ] Test a poll before the largest call, odd overflow counts, reuse
   across arities and staging on an incoming edge. Check that live incoming
@@ -265,4 +268,6 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 Stop at Machine IR. [Executable integration](jit-reference-maps.md#executable-integration)
 covers bytecode call specialization, fused entry, adapters, frame
 capacity, outgoing offset resolution, PC binding, scanning and resumption.
+Once polls are executable, force collection at every poll and check that
+subsequent uses and side-exit recovery observe relocated values.
 Exception unwinding and frame elision remain separate work.

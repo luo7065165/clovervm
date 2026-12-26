@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -91,6 +92,168 @@ namespace cl::jit
             EXPECT_TRUE(machine->reference_map(id).empty());
             EXPECT_TRUE(source->reference_map(id).empty());
         }
+    }
+
+    TEST(JitAllocationDriver, BothDiamondArmsReachTheSamePollRoot)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        Block *left = builder.emplace_block();
+        Block *right = builder.emplace_block();
+        Block *join = builder.emplace_block();
+        auto condition = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto merged = builder.emplace_parameter<ParameterInstruction>(join);
+        auto *yes = builder.make_block_edge(entry, left);
+        auto *no = builder.make_block_edge(entry, right);
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition), yes, no);
+        auto arm = [&](Block *block, Value value) {
+            auto result =
+                builder.emplace_instruction<ConstInstruction>(block, value);
+            std::array args{ProgramValueRef(result)};
+            builder.emplace_instruction<UnconditionalBranchInstruction>(
+                block, builder.make_block_edge(block, join, args));
+            return result;
+        };
+        auto a = arm(left, Value::True());
+        auto b = arm(right, Value::False());
+        const ReferenceMapId id = builder.emplace_reference_map();
+        auto poll =
+            builder.emplace_instruction<PollWithRefMapInstruction>(join, id);
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            join, TaggedValueRef(merged));
+        const AllocationConstraints constraints(
+            regalloc::test::target,
+            {fixed_result(a, x0),
+             fixed_result(b, x1),
+             fixed_result(merged, x0),
+             {ret, {{0, AccessTiming::Early, fixed(x0)}}}});
+        auto allocation = regalloc::allocate_and_materialize(
+            session, *builder.finalize(), constraints);
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto blocks = output.graph->blocks();
+        ASSERT_EQ(5u, blocks.size());
+        const Block *header = blocks[3];
+        const Block *copy = blocks[4];
+        EXPECT_EQ(header, blocks[1]->block_successor_edges().front()->target());
+        EXPECT_EQ(copy, blocks[2]->block_successor_edges().front()->target());
+        ASSERT_EQ(2u, copy->instructions().size());
+        expect_register_move(copy->instruction_at(0), x0, x1);
+        EXPECT_EQ(header, copy->block_successor_edges().front()->target());
+        EXPECT_EQ(poll.id(), header->instruction_at(0).id());
+        const auto roots = output.graph->reference_map(id);
+        ASSERT_EQ(1u, roots.size());
+        EXPECT_EQ(PhysicalLocation::reg(x0), roots.front());
+        EXPECT_EQ(roots.front(), output.assignments.input(ret, 0));
+    }
+
+    TEST(JitAllocationDriver, BackedgeSwapsRegistersBeforeHeaderPoll)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        Block *loop = builder.emplace_block();
+        builder.set_loop_depth(loop, 1);
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto first = builder.emplace_parameter<ParameterInstruction>(loop);
+        auto second = builder.emplace_parameter<ParameterInstruction>(loop);
+        std::array initial{ProgramValueRef(a), ProgramValueRef(b)};
+        std::array swapped{ProgramValueRef(second), ProgramValueRef(first)};
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, loop, initial));
+        const ReferenceMapId id = builder.emplace_reference_map();
+        auto poll =
+            builder.emplace_instruction<PollWithRefMapInstruction>(loop, id);
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            loop, builder.make_block_edge(loop, loop, swapped));
+        const AllocationConstraints constraints(
+            regalloc::test::target,
+            {fixed_result(a, x0), fixed_result(b, x1), fixed_result(first, x0),
+             fixed_result(second, x1)});
+        auto allocation = regalloc::allocate_and_materialize(
+            session, *builder.finalize(), constraints);
+        ASSERT_TRUE(allocation);
+        const auto &graph = *allocation.value().graph;
+        const auto blocks = graph.blocks();
+        ASSERT_EQ(3u, blocks.size());
+        const Block *header = blocks[1];
+        const Block *back = blocks[2];
+        EXPECT_EQ(header, blocks[0]->block_successor_edges().front()->target());
+        EXPECT_EQ(back, header->block_successor_edges().front()->target());
+        EXPECT_EQ(header, back->block_successor_edges().front()->target());
+        ASSERT_EQ(4u, back->instructions().size());
+        const PhysicalRegister saved =
+            constraints.target().materialization_scratch().gpr.saved;
+        ASSERT_EQ(InstructionKind::RegisterMove,
+                  back->instruction_at(0).kind());
+        auto save = back->instruction_at(0).as<RegisterMoveInstruction>();
+        EXPECT_EQ(saved, save.destination());
+        ASSERT_TRUE(save.source() == x0 || save.source() == x1);
+        const PhysicalRegister other = save.source() == x0 ? x1 : x0;
+        expect_register_move(back->instruction_at(1), save.source(), other);
+        expect_register_move(back->instruction_at(2), other, saved);
+        EXPECT_EQ(poll.id(), header->instruction_at(0).id());
+        const std::array expected{PhysicalLocation::reg(x0),
+                                  PhysicalLocation::reg(x1)};
+        EXPECT_TRUE(
+            std::ranges::is_permutation(graph.reference_map(id), expected));
+    }
+
+    TEST(JitAllocationDriver, PollTracksSpilledParameterUntilReload)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto rhs = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto lhs = builder.emplace_instruction<ConstInstruction>(
+            entry, Value::from_smi(1));
+        const ReferenceMapId id = builder.emplace_reference_map();
+        auto poll =
+            builder.emplace_instruction<PollWithRefMapInstruction>(entry, id);
+        auto use = builder.emplace_instruction<AndSMIInstruction>(
+            entry, TaggedValueRef(lhs), TaggedValueRef(rhs));
+        auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        // The AND inputs occupy both registers across the poll.
+        const AllocationConstraints constraints(
+            regalloc::test::target,
+            {fixed_result(value, x0),
+             fixed_result(rhs, x1),
+             fixed_result(lhs, x0),
+             {use,
+              {{0, AccessTiming::Early, fixed(x0)},
+               {1, AccessTiming::Early, fixed(x1)}}},
+             {ret, {{0, AccessTiming::Early, fixed(x0)}}}});
+        auto allocation = regalloc::allocate_and_materialize(
+            session, *builder.finalize(), constraints);
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(6u, block->instructions().size());
+        ASSERT_EQ(InstructionKind::RegisterStoreStack,
+                  block->instruction_at(0).kind());
+        auto store =
+            block->instruction_at(0).as<RegisterStoreStackInstruction>();
+        EXPECT_EQ(x0, store.source());
+        EXPECT_EQ(StackLocationKind::SpillSlot, store.destination().kind());
+        EXPECT_EQ(lhs.id(), block->instruction_at(1).id());
+        EXPECT_EQ(poll.id(), block->instruction_at(2).id());
+        const std::array expected{PhysicalLocation::reg(x0),
+                                  PhysicalLocation::reg(x1),
+                                  PhysicalLocation::stack(store.destination())};
+        EXPECT_TRUE(std::ranges::is_permutation(output.graph->reference_map(id),
+                                                expected));
+        EXPECT_EQ(use.id(), block->instruction_at(3).id());
+        ASSERT_EQ(InstructionKind::RegisterLoadStack,
+                  block->instruction_at(4).kind());
+        auto load = block->instruction_at(4).as<RegisterLoadStackInstruction>();
+        EXPECT_EQ(store.destination(), load.source());
+        EXPECT_EQ(PhysicalLocation::reg(load.destination()),
+                  output.assignments.input(ret, 0));
     }
 
     TEST(JitAllocationDriver, LoadsBothPointerArgumentsBeforeReturn)

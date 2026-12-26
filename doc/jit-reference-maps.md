@@ -89,7 +89,7 @@ tracks the changes and their prerequisites.
 | [AArch64 constraints](#aarch64-allocation-constraints) | Fix argument and result locations and reserve clobbered cells. |
 | [Allocation](#constructing-maps) | Record stop positions, assign locations and populate maps during publication. |
 | [Materialization](#materializing-machine-ir) | Insert transfers and attach the populated array to the Machine CFG. |
-| [Verification](#compiler-verification) | Check the graph and simulate relocation through the next reads. |
+| [Verification](#compiler-verification) | Check the graph, reference maps and materialized transfers. |
 
 [Executable integration](#executable-integration) comes later. This
 milestone needs no new Semantic IR, call specialization, bytecode
@@ -698,11 +698,10 @@ for the remaining structural checks.
 
 ## Compiler verification
 
-At a stop, simulate relocation by rewriting only the selected cells and
-structural roots. Every subsequent transfer, reload or recovery read
-must observe the relocated value. Live untagged values must survive
-unchanged. The allocator's value-flow proof covers ordinary transfers.
-Reference maps additionally depend on scanning, timing and root selection.
+The allocator's value-flow proof covers ordinary transfers. Reference
+maps additionally depend on scanning, timing and root selection. Through
+Machine IR, compare each map with the locations used by the materialized
+code. Test relocation with the collector once polls are executable.
 
 ### Graph checks
 
@@ -791,12 +790,10 @@ the emission path rejects unsupported mapped instructions.
   and spill reuse by a double.
 - [Integration tests](../tests/test_jit_allocation_integration.cpp) should
   check the actual [materialized copies](../tests/test_jit_cfg_materializer.cpp)
-  and [printed maps](../tests/test_jit_ir_print.cpp). At a stop, replace
-  the tagged values in the selected cells with distinct relocated values.
-  Follow the next reloads and recovery reads and check the values they
-  consume. Leave stale copies untouched so a wrong source is observable.
-- Exercise both incoming edges of a join, a swap and a loop backedge.
-  Confirm that a dead stale copy is never read.
+  and [printed maps](../tests/test_jit_ir_print.cpp). Check both incoming
+  edges of a join and the register swap on a loop backedge against the
+  exact roots at the destination poll. Under pressure, verify that the
+  store and reload use the same spill slot named by the map.
 
 ### Differential tests for stack areas
 
@@ -1110,6 +1107,10 @@ contract independently of allocator-managed values.
   verify the interpreter receives the staged value. With 48 spill bytes
   and 32 outgoing bytes, the binding must read FP − 80. FP + 0 holds
   the previous frame pointer.
+- Force collection at every executable poll. Exercise joins, backedge
+  swaps, spill reloads, staged outgoing arguments and side-exit recovery.
+  Verify that objects actually move, subsequent reads observe the relocated
+  values and live untagged values survive unchanged.
 - Force relocation with an active poll above suspended callers and across
   native reentry. Check normal return, exceptional return and a later side
   exit. Exercise both short and expanded call encodings and an empty map.
