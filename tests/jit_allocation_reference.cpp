@@ -164,7 +164,7 @@ namespace cl::jit::regalloc::test
     RegisterAllocationPlan publish_and_check(const PackedProblem &problem,
                                              const AllocationState &state)
     {
-        RegisterAllocationPlan result = publish(problem, state);
+        RegisterAllocationPlan result = publish(problem, state, {}, 0);
         for(const auto &[position, phase]: result.transfer_plan.splits)
         {
             SCOPED_TRACE(testing::Message() << "split at " << position);

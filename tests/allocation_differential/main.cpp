@@ -207,7 +207,7 @@ namespace
             cells.push_back({slot.stack(), 8});
         }
         report["publication"] = encode_publication(
-            problem.scan, publish(problem.packed, state), cells);
+            problem.scan, publish(problem.packed, state, {}, 0), cells);
     }
 
     bool apply_action(const differential::Problem &problem,

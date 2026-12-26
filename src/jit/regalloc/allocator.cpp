@@ -44,12 +44,12 @@ namespace cl::jit::regalloc
     {
         AssignedProblem assigned_problem =
             CL_TRY(assign_registers(graph, constraints));
-        auto [occurrence_assignments, transfer_plan] =
-            publish(assigned_problem.problem, assigned_problem.state);
+        RegisterAllocationPlan plan =
+            publish(assigned_problem.problem, assigned_problem.state, {}, 0);
         return Result<RegisterAllocation, RegisterAllocationError>::ok(
-            {std::move(occurrence_assignments),
+            {std::move(plan.occurrence_assignments),
              RegisterTransferSchedule::attach_transfers(
-                 graph, std::move(transfer_plan)),
+                 graph, std::move(plan.transfer_plan)),
              assigned_problem.managed_frame_spill_extent()});
     }
 
