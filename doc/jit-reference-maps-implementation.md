@@ -263,16 +263,17 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 9b. Lower managed calls to MachineSSA
 
-- [ ] Test indirect storage of the compiled target, return offset and
+- [x] Test indirect storage of the compiled target, return offset and
   reference map ID with zero and multiple arguments, including generic ID
   access, operand traversal and reconstruction after storage growth.
-- [ ] Lower both families to their `WithRefMap` variants. Preserve result
-  uses, allocate distinct IDs and apply the same mapped-call reservation
-  and stack-only verification rules to each.
+- [x] Lower both families to their `WithRefMap` variants. Preserve result
+  uses, allocate distinct IDs and preserve the link register
+  for both families. Verify that suspended roots use surviving stack slots.
 
 ### 9c. Assign managed call registers
 
-- [ ] Use Early `x0`–`x7` for ordinary arguments, Early `x20` only for the
+- [ ] Apply the common mapped-call register reservations to both families.
+  Use Early `x0`–`x7` for ordinary arguments, Early `x20` only for the
   closure and Late `x0` for the result. Clobber `x20` and `x24` Late.
   Reject managed overflow recoverably until step 10.
 

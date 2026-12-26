@@ -255,7 +255,7 @@ existing constant is registered with `retain_and_pin_value()` when graph
 construction encounters it. A compiler-created value is registered with the
 same operation immediately after creation.
 
-Every instruction stores its attribute words inline at kind-constant offsets.
+Each family fixes the word offsets of its attributes within their storage.
 The payloads of pooled attributes live in separate compilation-owned tables.
 The schema selects the table and typed interpretation; instruction clients do
 not observe the stored index.
@@ -269,12 +269,18 @@ For direct operands, fixed operands occupy the leading slots and attributes
 follow them. The complete layout must fit in three slots and satisfy every
 attribute-alignment assertion.
 
-For indirect operands, attributes are laid out from slot zero as though the
-instruction had no inline operands. Slot two stores the 32-bit offset into
-`InstructionOperandTable`. The schema requires the attributes plus this offset
-to fit in the three inline slots. Indirection is a generated storage property:
-an instruction is indirect when it is variadic, when operands and attributes
-do not fit inline, or when direct placement would misalign an attribute.
+Variadic families use indirect operands, as do families whose direct layout
+would exceed three words or misalign an attribute. Slot two always holds the
+32-bit operand offset into `InstructionOperandTable`. Attributes occupy
+slots zero and one when they fit there with the required alignment.
+
+Both `ManagedCallWithRefMap` and `ManagedClosureCallWithRefMap` need three
+attribute words. In this layout all attributes precede the operands in one
+table allocation. Slot zero holds the attribute offset and slot one is unused.
+The operand offset still points directly to the first operand, and the
+operand count excludes the attributes. Typed accessors select the layout at
+compile time. Generic reference map and side exit accessors use the family's
+`attributes_are_indirect` flag to interpret their word offsets.
 
 A variable operand range is always the final operand declaration. All fixed
 operands therefore occupy kind-constant leading indices in the indirect array,
@@ -700,12 +706,27 @@ ManagedCall
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
 
+ManagedCallWithRefMap
+    result: ProgramValue(TaggedValue)
+    arguments[]: ProgramValue(TaggedValue)
+    compiled_target: attr JitCodeObject
+    interpreter_return_pc_offset: attr BytecodePCOffset
+    reference_map_id: attr ReferenceMapId
+
 ManagedClosureCall
     result: ProgramValue(TaggedValue)
     closure: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
+
+ManagedClosureCallWithRefMap
+    result: ProgramValue(TaggedValue)
+    closure: ProgramValue(TaggedValue)
+    arguments[]: ProgramValue(TaggedValue)
+    compiled_target: attr JitCodeObject
+    interpreter_return_pc_offset: attr BytecodePCOffset
+    reference_map_id: attr ReferenceMapId
 
 CheckNotImplemented
     result: ProgramValue(TaggedValue)

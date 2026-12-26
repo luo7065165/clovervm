@@ -3,6 +3,7 @@
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit/machine_ssa_lowering_internal.h"
+#include "jit_managed_call_test_support.h"
 #include "object_model/validity_cell.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
@@ -88,6 +89,55 @@ namespace cl::jit
         EXPECT_EQ(a.id(), lowered.arguments()[1].instruction_id());
         auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
         EXPECT_EQ(lowered.id(), ret.return_value().instruction_id());
+    }
+
+    TEST(JitMachineSSALowering, ManagedCallsGetDistinctMapsAndRewriteUses)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto closure = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{17});
+        std::array args{TaggedValueRef(value), TaggedValueRef(plain)};
+        auto call = builder.emplace_instruction<ManagedClosureCallInstruction>(
+            entry, TaggedValueRef(closure), args, target.get(),
+            BytecodePCOffset{37});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(3u, entry->instructions().size());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        for(uint32_t i = 0; i < 2; ++i)
+        {
+            Instruction mapped = entry->instruction_at(i);
+            ASSERT_TRUE(mapped.has_reference_map());
+            EXPECT_EQ(ReferenceMapId(i), mapped.reference_map_id());
+            EXPECT_TRUE(
+                graph->reference_map(mapped.reference_map_id()).empty());
+            EXPECT_TRUE(mapped.may_enter_safepoint());
+        }
+        auto first =
+            entry->instruction_at(0).as<ManagedCallWithRefMapInstruction>();
+        EXPECT_TRUE(first.arguments().empty());
+        EXPECT_EQ(target.get(), first.compiled_target());
+        EXPECT_EQ(17u, first.interpreter_return_pc_offset());
+        auto second = entry->instruction_at(1)
+                          .as<ManagedClosureCallWithRefMapInstruction>();
+        EXPECT_EQ(target.get(), second.compiled_target());
+        EXPECT_EQ(37u, second.interpreter_return_pc_offset());
+        EXPECT_EQ(closure.id(), second.closure().instruction_id());
+        ASSERT_EQ(2u, second.arguments().size());
+        EXPECT_EQ(value.id(), second.arguments()[0].instruction_id());
+        EXPECT_EQ(first.id(), second.arguments()[1].instruction_id());
+        auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
+        EXPECT_EQ(second.id(), ret.return_value().instruction_id());
     }
 
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)

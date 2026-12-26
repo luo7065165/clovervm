@@ -478,6 +478,23 @@ CL_JIT_INSTRUCTION(ManagedClosureCall, CL_JIT_IR_LEVELS(Core),
                                                 MayEnterSafepoint),
                    CL_JIT_ManagedClosureCall_OPERANDS,
                    CL_JIT_ManagedCall_ATTRIBUTES)
+#define CL_JIT_ManagedCallWithRefMap_ATTRIBUTES(attribute)                   \
+    CL_JIT_ManagedCall_ATTRIBUTES(attribute)                                   \
+    attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(ManagedCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedCall_OPERANDS,
+                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
+CL_JIT_INSTRUCTION(ManagedClosureCallWithRefMap,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
+                                                MayEnterSafepoint),
+                   CL_JIT_ManagedClosureCall_OPERANDS,
+                   CL_JIT_ManagedCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_ManagedCallWithRefMap_ATTRIBUTES
 #undef CL_JIT_ManagedCall_ATTRIBUTES
 #undef CL_JIT_ManagedClosureCall_OPERANDS
 #undef CL_JIT_ManagedCall_OPERANDS

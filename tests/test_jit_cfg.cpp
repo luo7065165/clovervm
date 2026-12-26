@@ -5,6 +5,7 @@
 #include "jit/graph_queries.h"
 #include "jit/instruction.h"
 #include "jit/use_lists.h"
+#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -237,6 +238,33 @@ namespace cl::jit
               "illegal reference map location");
         check({PhysicalLocation::stack({StackLocationKind::FrameHeader, 16})},
               "illegal reference map location");
+    }
+
+    TEST(JitCfgVerifier, ManagedCallsRequireSurvivingStackRoots)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        const auto check = [&](InstructionKind kind, PhysicalLocation root) {
+            auto builder =
+                GraphBuilder::machine(session, {ReferenceMap{{root}}});
+            test_support::build_mapped_call_block(builder, kind, target.get(),
+                                                  ReferenceMapId(0));
+            if(root.is_register() ||
+               root.stack().kind() == StackLocationKind::OutgoingCallArgument)
+                expect_invalid_with(builder, "illegal reference map location");
+            else
+                EXPECT_NE(nullptr, builder.finalize());
+        };
+        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
+                        InstructionKind::ManagedClosureCallWithRefMap})
+        {
+            check(kind, PhysicalLocation::reg({RegisterClass::GPR, 1}));
+            check(kind, PhysicalLocation::stack(
+                            {StackLocationKind::OutgoingCallArgument, 0}));
+            check(kind,
+                  PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}));
+        }
     }
 
     TEST(JitCfgVerifier, RejectsSafepointsInsideSideExitRegions)

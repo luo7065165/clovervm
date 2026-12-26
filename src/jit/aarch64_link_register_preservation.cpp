@@ -11,7 +11,9 @@ namespace cl::jit
     {
         constexpr bool may_emit_call(InstructionKind kind)
         {
-            return kind == InstructionKind::NativeCallWithRefMap ||
+            return kind == InstructionKind::ManagedCallWithRefMap ||
+                   kind == InstructionKind::ManagedClosureCallWithRefMap ||
+                   kind == InstructionKind::NativeCallWithRefMap ||
                    kind == InstructionKind::NoSafepointCall ||
                    kind == InstructionKind::BoxF64 ||
                    kind == InstructionKind::PollWithRefMap;

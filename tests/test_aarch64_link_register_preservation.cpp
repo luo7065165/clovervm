@@ -1,4 +1,5 @@
 #include "jit/aarch64_link_register_preservation.h"
+#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include "jit/compilation_session.h"
@@ -68,6 +69,30 @@ namespace cl::jit
         EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
                   entry->instruction_at(2).kind());
         EXPECT_EQ(InstructionKind::BareReturn, entry->instruction_at(3).kind());
+    }
+
+    TEST(AArch64LinkRegisterPreservation, PreservesLinkForEachManagedCallFamily)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        for(auto kind: {InstructionKind::ManagedCallWithRefMap,
+                        InstructionKind::ManagedClosureCallWithRefMap})
+        {
+            auto builder = GraphBuilder::machine_ssa(session);
+            const ReferenceMapId id = builder.emplace_reference_map();
+            Block *entry = test_support::build_mapped_call_block(
+                builder, kind, target.get(), id);
+            auto *graph = builder.finalize();
+            insert_aarch64_link_register_preservation(session, *graph);
+            ASSERT_EQ(4u, entry->instructions().size());
+            EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
+                      entry->instruction_at(0).kind());
+            EXPECT_EQ(kind, entry->instruction_at(1).kind());
+            EXPECT_EQ(id, entry->instruction_at(1).reference_map_id());
+            EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
+                      entry->instruction_at(2).kind());
+        }
     }
 
     TEST(AArch64LinkRegisterPreservation, TreatsBoxF64AsANonLeafNativeCall)

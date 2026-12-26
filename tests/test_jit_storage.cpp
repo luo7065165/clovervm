@@ -1030,6 +1030,75 @@ namespace cl::jit
         EXPECT_EQ(original.instruction_id(), rebuilt.rhs().instruction_id());
     }
 
+    TEST(JitInstructionReconstruction, PreservesIndirectManagedCallAttributes)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        TaggedValueRef closure(
+            builder.make_instruction<ParameterInstruction>());
+        TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
+        TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
+        std::array arguments{first, second};
+        const ReferenceMapId plain_id = builder.emplace_reference_map();
+        const ReferenceMapId closure_id = builder.emplace_reference_map();
+        const Instruction plain =
+            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+                arguments, target.get(), BytecodePCOffset{0xf1234567},
+                plain_id);
+        const Instruction call =
+            builder.make_instruction<ManagedClosureCallWithRefMapInstruction>(
+                closure, std::span<const TaggedValueRef>{}, target.get(),
+                BytecodePCOffset{33}, closure_id);
+        for(size_t i = 0; i < 1024; ++i)
+            builder.make_instruction<ManagedCallWithRefMapInstruction>(
+                std::span<const TaggedValueRef>{}, target.get(),
+                BytecodePCOffset{0}, builder.emplace_reference_map());
+
+        struct Identity
+        {
+            InstructionId resolve(InstructionId def) const { return def; }
+            BlockEdge *resolve(BlockEdge *edge) const { return edge; }
+        } resolver;
+        const auto rebuild = [&](Instruction source) {
+            const auto &metadata = instruction_kind_metadata(source.kind());
+            EXPECT_TRUE(metadata.attributes_are_indirect);
+            EXPECT_TRUE(source.operands_are_indirect());
+            EXPECT_EQ(source.slot(Instruction::IndirectAttributeSlot) + 3,
+                      source.slot(Instruction::IndirectOperandSlot));
+            const Instruction copy = rebuild_instruction_with_references(
+                source, *builder.storage(), resolver, builder,
+                InstructionRebuildMode::AlwaysClone);
+            EXPECT_NE(source.id(), copy.id());
+            EXPECT_EQ(source.reference_map_id(), copy.reference_map_id());
+            return copy;
+        };
+        auto rebuilt = rebuild(plain).as<ManagedCallWithRefMapInstruction>();
+        EXPECT_EQ(plain_id, rebuilt.reference_map_id());
+        EXPECT_EQ(target.get(), rebuilt.compiled_target());
+        EXPECT_EQ(0xf1234567u, rebuilt.interpreter_return_pc_offset());
+        auto closed =
+            rebuild(call).as<ManagedClosureCallWithRefMapInstruction>();
+        EXPECT_EQ(closure_id, closed.reference_map_id());
+        EXPECT_EQ(target.get(), closed.compiled_target());
+        EXPECT_EQ(33u, closed.interpreter_return_pc_offset());
+        EXPECT_TRUE(closed.arguments().empty());
+        EXPECT_EQ(closure.instruction_id(), closed.closure().instruction_id());
+
+        std::vector<InstructionId> references;
+        for(Instruction instruction:
+            std::array<Instruction, 2>{rebuilt, closed})
+            visit_operand_references(
+                instruction,
+                [&](uint32_t, OperandClass, ValueRepresentationRequirement,
+                    InstructionId def) { references.push_back(def); });
+        EXPECT_EQ((std::vector<InstructionId>{first.instruction_id(),
+                                              second.instruction_id(),
+                                              closure.instruction_id()}),
+                  references);
+    }
+
     TEST(JitInstructionTraversal, WalksVariadicManagedCallArguments)
     {
         StackHeapRoot<JitCodeObject> target =

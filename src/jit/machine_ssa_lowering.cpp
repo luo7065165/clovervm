@@ -317,6 +317,16 @@ namespace cl::jit
 
     namespace
     {
+        std::vector<TaggedValueRef> copy_call_arguments(
+            RepresentedValueRefRange<ValueRepresentation::TaggedValue> inputs)
+        {
+            std::vector<TaggedValueRef> arguments;
+            arguments.reserve(inputs.size());
+            for(size_t i = 0; i < inputs.size(); ++i)
+                arguments.push_back(inputs[i]);
+            return arguments;
+        }
+
         class MachineSSALoweringRewrite
         {
         public:
@@ -351,16 +361,37 @@ namespace cl::jit
                 if(instruction.kind() == InstructionKind::NativeCall)
                 {
                     auto call = instruction.as<NativeCallInstruction>();
-                    const auto inputs = call.arguments();
-                    std::vector<TaggedValueRef> arguments;
-                    arguments.reserve(inputs.size());
-                    for(size_t i = 0; i < inputs.size(); ++i)
-                        arguments.push_back(inputs[i]);
                     return RewriteResult::replace(
                         context
                             .make_instruction<NativeCallWithRefMapInstruction>(
-                                arguments, call.target(),
+                                copy_call_arguments(call.arguments()),
+                                call.target(),
                                 context.emplace_reference_map()));
+                }
+
+                if(instruction.kind() == InstructionKind::ManagedCall)
+                {
+                    auto call = instruction.as<ManagedCallInstruction>();
+                    return RewriteResult::replace(
+                        context
+                            .make_instruction<ManagedCallWithRefMapInstruction>(
+                                copy_call_arguments(call.arguments()),
+                                call.compiled_target(),
+                                call.interpreter_return_pc_offset(),
+                                context.emplace_reference_map()));
+                }
+
+                if(instruction.kind() == InstructionKind::ManagedClosureCall)
+                {
+                    auto call = instruction.as<ManagedClosureCallInstruction>();
+                    return RewriteResult::replace(
+                        context.make_instruction<
+                            ManagedClosureCallWithRefMapInstruction>(
+                            call.closure(),
+                            copy_call_arguments(call.arguments()),
+                            call.compiled_target(),
+                            call.interpreter_return_pc_offset(),
+                            context.emplace_reference_map()));
                 }
 
                 auto found = plan_by_owner_.find(instruction.id());
