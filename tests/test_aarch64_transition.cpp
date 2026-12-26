@@ -461,6 +461,11 @@ namespace cl::jit
         // spill slot, independently of the definition's register.
         const AllocationTarget target =
             make_aarch64_allocation_constraints(*graph).target();
+        std::vector<Clobber> clobbers;
+        for(PhysicalRegister reg:
+            target.register_class(RegisterClass::SIMD).allocation_order())
+            clobbers.push_back(
+                {PhysicalLocation::reg(reg), AllocationType::SIMD64});
         const AllocationConstraints constraints(
             target,
             {{owner,
@@ -468,7 +473,7 @@ namespace cl::jit
                 LocationRequirement::any_location()}},
               std::nullopt,
               {},
-              target.register_class(RegisterClass::SIMD).members()}});
+              std::move(clobbers)}});
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(allocation);

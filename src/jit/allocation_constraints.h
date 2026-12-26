@@ -139,6 +139,14 @@ namespace cl::jit
         LocationRequirement requirement;
     };
 
+    // A fixed reservation at Late. Its type describes the access, not a
+    // value that can supply uses.
+    struct Clobber
+    {
+        PhysicalLocation location;
+        AllocationType type;
+    };
+
     class InstructionAllocationConstraints
     {
     public:
@@ -147,7 +155,7 @@ namespace cl::jit
             std::vector<ProgramValueUseConstraint> input_overrides = {},
             std::optional<ResultConstraint> result_override = std::nullopt,
             std::vector<TemporaryConstraint> temporaries = {},
-            RegisterSet clobbers = {});
+            std::vector<Clobber> clobbers = {});
 
         void validate(const CompilationStorage &storage) const;
 
@@ -168,14 +176,14 @@ namespace cl::jit
             return temporaries_;
         }
 
-        const RegisterSet &clobbers() const { return clobbers_; }
+        const std::vector<Clobber> &clobbers() const { return clobbers_; }
 
     private:
         InstructionId instruction_;
         std::vector<ProgramValueUseConstraint> input_overrides_;
         std::optional<ResultConstraint> result_override_;
         std::vector<TemporaryConstraint> temporaries_;
-        RegisterSet clobbers_;
+        std::vector<Clobber> clobbers_;
     };
 
     class AllocationConstraints

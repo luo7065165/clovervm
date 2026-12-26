@@ -26,6 +26,24 @@ namespace cl::jit
             return PhysicalRegister(RegisterClass::SIMD, number);
         }
 
+        void expect_call_clobbers(const InstructionAllocationConstraints &call)
+        {
+            const auto &clobbers = call.clobbers();
+            ASSERT_EQ(37u, clobbers.size());
+            size_t index = 0;
+            const auto expect = [&](PhysicalRegister reg, AllocationType type) {
+                EXPECT_EQ(PhysicalLocation::reg(reg), clobbers[index].location);
+                EXPECT_EQ(type, clobbers[index].type);
+                ++index;
+            };
+            for(uint8_t number = 1; number <= 15; ++number)
+                expect(x(number), AllocationType::GPR64Raw);
+            for(uint8_t number = 0; number <= 7; ++number)
+                expect(v(number), AllocationType::SIMD64);
+            for(uint8_t number = 16; number <= 29; ++number)
+                expect(v(number), AllocationType::SIMD64);
+        }
+
         const InstructionAllocationConstraints *
         find_override(const AllocationConstraints &constraints,
                       Instruction instruction)
@@ -338,28 +356,7 @@ namespace cl::jit
                 x(0),
                 call->result_override()->requirement.fixed_location().reg());
 
-            const RegisterSet &clobbers = call->clobbers();
-            EXPECT_EQ(37u, clobbers.size());
-            EXPECT_FALSE(clobbers.contains(x(0)));
-            for(uint8_t number = 1; number <= 15; ++number)
-            {
-                EXPECT_TRUE(clobbers.contains(x(number)));
-            }
-            for(uint8_t number: {19, 20, 22, 23, 24, 26, 27, 28})
-            {
-                EXPECT_FALSE(clobbers.contains(x(number)));
-            }
-            for(uint8_t number = 0; number <= 7; ++number)
-            {
-                EXPECT_TRUE(clobbers.contains(v(number)));
-            }
-            for(uint8_t number = 16; number <= 29; ++number)
-            {
-                EXPECT_TRUE(clobbers.contains(v(number)));
-            }
-            EXPECT_FALSE(clobbers.contains(v(8)));
-            EXPECT_FALSE(clobbers.contains(v(30)));
-            EXPECT_FALSE(clobbers.contains(v(31)));
+            expect_call_clobbers(*call);
         }
     }
 

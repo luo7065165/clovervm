@@ -38,6 +38,31 @@ example : WellFormed (machine (cells 16)) (fixedScan 16) := by decide
 #guard !(machine { config with fixedCells := [⟨⟨.spillSlot, -8⟩, 8⟩] }).validFixed
   (ty := .gpr64Raw) (.stack ⟨0, ⟨.spillSlot, -8⟩⟩)
 
+-- A call consumes its outgoing argument Early and reserves the cell Late.
+private def callTarget := machine { config with fixedCells :=
+  [⟨⟨.outgoingCallArgument, 32⟩, 8⟩, ⟨⟨.incomingParameter, 32⟩, 8⟩] }
+
+private def stackClobber : Occurrence target .gpr64Tagged :=
+  ⟨3, .defn, .clobber ⟨1⟩ 0, .fixedLocation (.stack ⟨0, ⟨.outgoingCallArgument, 32⟩⟩)⟩
+
+private def callScan (pos : Allocation.Position) (arg : StackAccess .gpr64Tagged) : LiveRangeScan target :=
+  ⟨[⟨.gpr64Tagged, [⟨1, .defn, .result ⟨0⟩, .anyLocation .none⟩,
+       ⟨pos, .use, .operand ⟨1⟩ 0, .fixedLocation (.stack arg)⟩]⟩,
+    ⟨.gpr64Tagged, [stackClobber]⟩], []⟩
+
+private def outgoing : StackAccess .gpr64Tagged := ⟨0, ⟨.outgoingCallArgument, 32⟩⟩
+private def incoming : StackAccess .gpr64Tagged := ⟨1, ⟨.incomingParameter, 32⟩⟩
+
+example : WellFormed callTarget (callScan 2 outgoing) := by decide
+example : Feasible callTarget (callScan 2 outgoing) := by decide
+example : ¬ Feasible callTarget (callScan 3 outgoing) := by decide
+example : WellFormed callTarget (callScan 3 incoming) := by decide
+example : Feasible callTarget (callScan 3 incoming) := by decide
+example : ¬ WellFormedRange callTarget
+    ⟨.gpr64Tagged, [{ stackClobber with position := 2 }]⟩ := by decide
+example : ¬ WellFormedRange callTarget
+    ⟨.gpr64Tagged, [stackClobber, ⟨4, .use, .operand ⟨2⟩ 0, .anyRegister⟩]⟩ := by decide
+
 -- The same number can be available in a different class. An ABI fixed
 -- register may also lie outside the ordinary allocation pool.
 #guard !(machine config).validFixed (ty := .gpr64Tagged) (.reg 16)

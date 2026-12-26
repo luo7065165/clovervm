@@ -57,6 +57,33 @@ class ValidationTests(unittest.TestCase):
         problem["live_ranges"][0]["occurrences"][0]["requirement"] = "tstack0"
         self.assertEqual(compare.compare(problem), "rejected")
 
+    def test_stack_clobber(self):
+        problem = fixture("allocation-blocked")
+        problem["target"]["fixed_cells"] = [
+            {"kind": "outgoing_call_argument", "byte_offset": 32, "size": 8},
+            {"kind": "incoming_parameter", "byte_offset": 32, "size": 8},
+        ]
+        value, reservation, _ = problem["live_ranges"]
+        problem["live_ranges"] = [value, reservation]
+        operand = value["occurrences"][1]
+        operand["requirement"] = "xstack0"
+        clobber, = reservation["occurrences"]
+        clobber.update(anchor=["clobber", 1, 0], requirement="xstack0")
+        self.assertEqual(compare.compare(problem), "feasible")
+        operand["position"] = 3
+        self.assertEqual(compare.compare(problem), "infeasible")
+        operand["requirement"] = "xstack1"
+        self.assertEqual(compare.compare(problem), "feasible")
+
+        clobber["position"] = 2
+        self.assertEqual(compare.compare(problem), "rejected")
+        clobber["anchor"] = ["temporary", 1, 0]
+        self.assertEqual(compare.compare(problem), "rejected")
+        clobber.update(position=3, anchor=["clobber", 1, 0])
+        reservation["occurrences"].append(
+            dict(operand, position=4, anchor=["operand", 2, 0], requirement="any_location"))
+        self.assertEqual(compare.compare(problem), "rejected")
+
     def test_fixed_cells(self):
         problem = fixture()
         cells = problem["target"]["fixed_cells"]

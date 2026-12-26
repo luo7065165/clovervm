@@ -78,16 +78,16 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ## 3. Support fixed stack clobbers
 
-- [ ] Extend [allocation constraints](../src/jit/allocation_constraints.h)
-  to express fixed stack clobbers alongside register clobbers.
+- [x] Extend [allocation constraints](../src/jit/allocation_constraints.h)
+  to use one ordered list of typed register and stack clobbers.
   Give each reservation a unique occurrence anchor.
-- [ ] In the [live-range scanner](../src/jit/regalloc/live_range_scanner.cpp),
+- [x] In the [live-range scanner](../src/jit/regalloc/live_range_scanner.cpp),
   create a Late definition with no uses for each clobbered cell. Handle
-  an empty register mask with nonempty stack clobbers.
-- [ ] Generalize the [C++ validator](../src/jit/regalloc/problem.cpp) and
+  stack-only lists.
+- [x] Generalize the [C++ validator](../src/jit/regalloc/problem.cpp) and
   [Lean occurrence rules](../proofs/jit/CloverJIT/Allocation/Problem.lean)
   together. Preserve fixed-location validity and temporary constraints.
-- [ ] With synthetic constraints, accept an Early use followed by a Late
+- [x] With synthetic constraints, accept an Early use followed by a Late
   clobber of that cell. Reject a conflicting Late use, an Early clobber
   and any use supplied by the clobber. Check independent areas at the
   same offset in both models.
@@ -133,7 +133,7 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 - [ ] Record one site per instruction carrying the effect during scanning,
   even for operand-free polls. Check IDs before indexing in Release and
   Debug. Move sites through `ScanResult` and `AssignedProblem` to publication.
-- [ ] Preserve allocatable registers at polls. Account for the slow path
+- [ ] Give polls no register or stack clobbers. Account for the slow path
   in [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
   Reject executable emission of unsupported mapped instructions in both builds.
 - [ ] Extend the [CFG verifier](../src/jit/cfg_verifier.cpp) to check effect
@@ -195,14 +195,18 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 ## 10. Support stack-passed managed arguments
 
 - [ ] Compute the maximum managed overflow count before assigning any
-  stop's constraints. Return the outgoing reservation separately from
+  call's constraints. Return the outgoing reservation separately from
   the spill extent in the allocated CFG.
 - [ ] For zero-based `i >= 8`, use Early `OutgoingCallArgument(8 * (i - 8))`
   in the caller and fixed `IncomingParameter(32 + 8 * (i - 8))` in the
   callee. Keep the production interpreter entry limit until adapters exist.
-- [ ] Reserve every outgoing argument cell with a Late clobber at each poll
-  and mapped call, including native calls and managed calls with no
-  overflow. Exclude alignment padding.
+- [ ] Reserve every outgoing argument cell with a Late clobber at each
+  mapped call, including native calls and managed calls with no overflow.
+  Exclude alignment padding. Polls preserve the entire outgoing area.
+- [ ] Allow live tagged outgoing cells in poll maps. Stage an argument
+  before a poll, simulate relocation in its cell and check that the call
+  reads the updated value. Exclude dead cells and reject outgoing cells
+  in suspended caller maps.
 - [ ] Test a poll before the largest call, odd overflow counts, reuse
   across arities and staging on an incoming edge. Check that live incoming
   parameters and spills survive a nested call and no outgoing root survives.

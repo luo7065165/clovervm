@@ -138,7 +138,7 @@ def Occurrence.valid (a : AllocationTarget T) (o : Occurrence T ty) : Bool :=
         | _ => false
     | .clobber .. => o.kind == .defn && o.position == late o.position &&
         match o.requirement with
-        | .fixedLocation (.reg _) => true
+        | .fixedLocation _ => true
         | _ => false
 
 def Occurrence.canSupplyUses (o : Occurrence T ty) : Bool :=

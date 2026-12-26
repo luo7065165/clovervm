@@ -761,6 +761,90 @@ namespace cl::jit::regalloc
                                  static_cast<int32_t>(i * sizeof(Value)))));
     }
 
+    static void check_clobbers(std::vector<Clobber> reservations)
+    {
+        using Requirement = cl::jit::LocationRequirement;
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const auto &graph = *builder.finalize();
+        const auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 32});
+        const AllocationConstraints constraints(
+            test::target,
+            {InstructionAllocationConstraints(
+                ret,
+                {{ret.return_value_operand_index, AccessTiming::Early,
+                  Requirement::fixed(outgoing)}},
+                std::nullopt, {}, reservations)});
+        const auto result = scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &scan = result.value().scan;
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
+        ASSERT_TRUE(feasible(test::target, scan));
+        ASSERT_EQ(1u + reservations.size(), scan.live_ranges.size());
+        for(size_t i = 0; i < reservations.size(); ++i)
+        {
+            const LiveRange &range = scan.live_ranges[i + 1];
+            ASSERT_EQ(1u, range.occurrences.size());
+            const Occurrence &def = range.occurrences.front();
+            EXPECT_EQ(Anchor::clobber(ret.id(), i), def.anchor);
+            EXPECT_EQ(OccurrenceKind::Def, def.kind);
+            EXPECT_EQ((Interval{3, 4}), range.interval());
+            EXPECT_EQ(reservations[i].type, range.type);
+            EXPECT_EQ(reservations[i].location,
+                      def.requirement.fixed_location());
+        }
+        check_allocation(graph, constraints, result.value());
+    }
+
+    TEST(JitAllocationScanner, StackOnlyClobber)
+    {
+        check_clobbers({{PhysicalLocation::stack(
+                             {StackLocationKind::OutgoingCallArgument, 32}),
+                         AllocationType::GPR64Tagged}});
+    }
+
+    TEST(JitAllocationScanner, ClobbersFollowBackendOrderAndTypes)
+    {
+        check_clobbers(
+            {{PhysicalLocation::stack(
+                  {StackLocationKind::OutgoingCallArgument, 32}),
+              AllocationType::GPR64Tagged},
+             {PhysicalLocation::reg(test::gprs[1]), AllocationType::GPR64Raw},
+             {PhysicalLocation::stack(
+                  {StackLocationKind::IncomingParameter, 32}),
+              AllocationType::SIMD64}});
+    }
+
+    TEST(JitAllocationScannerValidation, RejectsInvalidClobberLocations)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const auto &graph = *builder.finalize();
+        for(PhysicalLocation location:
+            {PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}),
+             PhysicalLocation::reg(test::simds[0]),
+             PhysicalLocation::reg({RegisterClass::GPR, 16})})
+        {
+            const AllocationConstraints constraints(
+                test::target, {InstructionAllocationConstraints(
+                                  ret, {}, std::nullopt, {},
+                                  {{location, AllocationType::GPR64Raw}})});
+            EXPECT_DEATH((void)scan_live_ranges(graph, constraints),
+                         "invalid JIT clobber location");
+        }
+    }
+
     TEST(JitAllocationScanner, RepeatedCallArgumentsPrecedeClobbers)
     {
         CompilationSession session{cl::test::compiler_thread()};
@@ -793,30 +877,27 @@ namespace cl::jit::regalloc
             EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, i),
                       input[i].requirement.fixed_location().reg());
         }
-        RegisterSet expected;
+        std::vector<Clobber> expected;
         for(const auto &constraint: constraints.instruction_overrides())
             if(constraint.instruction_id() == call.id())
                 expected = constraint.clobbers();
-        RegisterSet seen;
+        size_t seen = 0;
         for(const LiveRange &range: scan.live_ranges)
         {
             const Occurrence &def = range.occurrences.front();
             if(def.anchor.kind() != OccurrenceAnchor::Kind::Clobber)
                 continue;
-            EXPECT_EQ(OccurrenceAnchor::clobber(call.id(), seen.size()),
-                      def.anchor);
+            EXPECT_EQ(OccurrenceAnchor::clobber(call.id(), seen), def.anchor);
             EXPECT_EQ(1u, range.occurrences.size());
             EXPECT_EQ((Interval{3, 4}), range.interval());
-            const PhysicalRegister reg = def.requirement.fixed_location().reg();
-            EXPECT_EQ(allocation_type_64(reg.register_class()), range.type);
+            ASSERT_LT(seen, expected.size());
+            EXPECT_EQ(expected[seen].location,
+                      def.requirement.fixed_location());
+            EXPECT_EQ(expected[seen].type, range.type);
             EXPECT_TRUE(def.requirement.benefits_from_register());
-            seen.insert(reg);
+            ++seen;
         }
-        EXPECT_EQ(expected, seen);
-        EXPECT_TRUE(seen.contains({RegisterClass::GPR, 1}));
-        EXPECT_TRUE(seen.contains({RegisterClass::GPR, 2}));
-        EXPECT_TRUE(seen.contains({RegisterClass::SIMD, 0}));
-        EXPECT_FALSE(seen.contains({RegisterClass::GPR, 0}));
+        EXPECT_EQ(expected.size(), seen);
     }
 
     namespace
@@ -936,8 +1017,9 @@ namespace cl::jit::regalloc
             using Requirement = cl::jit::LocationRequirement;
             const auto x0 =
                 Requirement::fixed(PhysicalLocation::reg(test::gprs[0]));
-            RegisterSet clobbers;
-            clobbers.insert(test::gprs[1]);
+            const std::vector<Clobber> clobbers{
+                {PhysicalLocation::reg(test::gprs[1]),
+                 AllocationType::GPR64Raw}};
             const AllocationConstraints constraints(
                 test::target,
                 {InstructionAllocationConstraints(

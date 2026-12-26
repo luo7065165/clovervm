@@ -16,7 +16,7 @@ it must read the repaired copy. A stale copy in a dead location is harmless.
 
 | Stop | State to preserve | Possible map entries |
 |---|---|---|
-| Active poll | The current frame resumes at the poll continuation | Tagged spills, incoming parameters and saved GPRs |
+| Active poll | The current frame resumes at the poll continuation | Tagged spills, incoming parameters, staged outgoing arguments and saved GPRs |
 | Suspended call | The caller resumes after the callee returns | Tagged spills and incoming parameters |
 
 The frame walker visits the [caller code cell](#protecting-the-frame-header)
@@ -289,10 +289,10 @@ arguments and recovery arguments.
 
 ## AArch64 allocation constraints
 
-A poll has no operands, results, temporaries or register clobbers.
+A poll has no operands, results, temporaries or clobbers.
 A collecting call consumes its arguments Early and defines its result
-Late. Both kinds of stop clobber the [outgoing argument area](#outgoing-argument-locations)
-Late.
+Late. It clobbers the full [outgoing argument area](#outgoing-argument-locations)
+at Late.
 
 A tagged Late use or Early definition could cover `[E,N)` without
 surviving a call. Keep such uses and definitions out of mapped calls.
@@ -405,17 +405,20 @@ this calculation.
   stays explicit on every materialized load and store.
 - Compute the union of outgoing cells used by the function. On AArch64
   with uniform eight-byte arguments, the maximum stacked argument count
-  suffices. At every `MayEnterSafepoint` instruction, including a poll or
-  a call with no stacked arguments, reserve each cell with a Late clobber.
-  Also model any non-collecting operation that overwrites the same area.
-  No outgoing cell can carry a reference across a stop.
+  suffices. At every mapped call, even one with no stacked arguments,
+  reserve each cell with a Late clobber. Also model any non-collecting
+  operation that overwrites the same area.
+- A poll preserves the entire area. If a tagged argument is staged before
+  the poll and remains live there, its cell belongs in the poll map.
+  The subsequent call reads the relocated value from that cell Early.
+  Its Late clobber keeps the cell out of the suspended caller's map.
 
-The [scanner](../src/jit/regalloc/live_range_scanner.cpp) currently
-generates register clobbers only. Extend the constraint representation
-and scanner to reserve fixed stack cells even when the register clobber
-set is empty. A clobber is a Late definition with no uses. Keep that
-restriction when extending the [C++ validator](../src/jit/regalloc/problem.cpp)
-and [Lean model](../proofs/jit/CloverJIT/Allocation/Problem.lean).
+The backend lists register and stack clobbers together in instruction
+constraints. The [scanner](../src/jit/regalloc/live_range_scanner.cpp)
+creates one Late definition per entry.
+Both the [C++ validator](../src/jit/regalloc/problem.cpp)
+and [Lean model](../proofs/jit/CloverJIT/Allocation/Problem.lean) require
+each clobber to have a fixed location and no uses.
 
 ### Resolving stack locations
 
@@ -525,7 +528,8 @@ sites for each interval. This handles gaps and touching definitions and
 visits a slice even if it has zero occurrences. It requires no extra
 traversal of the graph or the assigned slices.
 
-Record each tagged GPR, spill or live incoming parameter by value.
+Record each live tagged GPR, spill, incoming parameter or outgoing
+argument cell by value.
 Skip `FrameHeader` locations. The [frame walker](../src/memory/managed_frame_roots.h)
 visits the tagged caller code cell at `FrameHeader(16)` exactly once,
 independently of SSA liveness. The other header words are raw. Apply
@@ -691,8 +695,9 @@ properties of the published graph.
   so a new safepoint cannot silently escape verification. Unused array
   entries are allowed.
 - MachineSSA entries are empty. In Machine IR both stop kinds may name
-  spills and incoming parameters. Only polls may also name GPRs. Check
-  this on the owning opcode, so the temporary site list needs no stop kind.
+  spills and incoming parameters. Only polls may also name GPRs and outgoing
+  argument cells. Check this on the owning opcode, so the temporary site
+  list needs no stop kind.
 - Reject duplicate physical cells in a map.
 
 The backend checks register eligibility and frame bounds once the
@@ -910,7 +915,8 @@ with a relocated object.
    alone cannot identify these sites. Cover both outcomes of conditional
    jumps. Include the slow call in
    [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp).
-   The poll preserves allocatable registers and clobbers outgoing slots.
+   The poll preserves allocatable registers and outgoing slots. Its slow
+   path needs separate storage for saves and helper arguments.
    Its slow call overwrites the link register. Resolve labels after relaxation in
    [finalization](../src/jit/machine_code_emitter.h) and hand the checked
    table to `JitCodeObject` with the code. Keep executable polling disabled
@@ -928,8 +934,8 @@ with a relocated object.
    before restoring registers or releasing the stub frame. A nested entry
    must preserve the outer publication.
 3. **Walk and resume.** The [frame visitor](../src/memory/managed_frame_roots.h)
-   scans mapped spills, incoming parameters and saved GPR cells in the
-   compiled activation.
+   scans mapped spills and incoming parameters. At a poll it also scans
+   mapped outgoing cells and saved GPRs.
    Pass their actual addresses as [`HeapReferenceSlot`](../src/memory/heap_reference_slot.h)
    views. Never run the interpreter locals or continuation scan over raw
    spills. Visit the caller code cell at FP + 16 exactly once as a
@@ -1087,7 +1093,7 @@ contract independently of allocator-managed values.
   native reentry. Check normal return, exceptional return and a later side
   exit. Exercise both short and expanded call encodings and an empty map.
 - Round-trip call-only, poll-only and mixed tables. Check zero-width rows,
-  live incoming parameters alongside spills,
+  live incoming parameters alongside spills, staged outgoing roots at polls,
   bitmap byte boundaries, both key widths and a PC that
   falls between keys. Verify that two polls sharing one stub select their
   own maps. Reject an invalid call mask before publication.
@@ -1116,11 +1122,12 @@ code and establish the interpreter's full frame on recovery.
 
 ## Provisional AArch64 encoding
 
-The runtime format must represent live incoming parameters above FP
-as well as spills below FP. The following size estimate covers the
+The runtime format must represent live incoming parameters above FP and
+spills below FP. Polls also need live outgoing cells below FP. The
+following size estimate covers the
 **spill-only subset**. Its downward bitmap cannot encode incoming
 parameters. Keep the width explicit and the register masks exclusive
-to polls when evaluating a complete format. Never drop a live incoming
+to polls when evaluating a complete format. Never drop a live argument
 cell to fit this sketch.
 
 Use one immutable byte vector owned by `JitCodeObject`. An empty vector

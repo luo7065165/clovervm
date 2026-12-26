@@ -204,15 +204,19 @@ namespace cl::jit
             make_aarch64_allocation_constraints(*graph);
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
+        std::vector<Clobber> clobbers;
+        for(PhysicalRegister reg: platform.target()
+                                      .register_class(RegisterClass::GPR)
+                                      .allocation_order())
+            clobbers.push_back(
+                {PhysicalLocation::reg(reg), AllocationType::GPR64Raw});
         for(auto &constraint: overrides)
         {
             if(constraint.instruction_id() == guard.id())
                 constraint = InstructionAllocationConstraints(
                     guard, constraint.input_overrides(),
                     constraint.result_override(), constraint.temporaries(),
-                    platform.target()
-                        .register_class(RegisterClass::GPR)
-                        .members());
+                    std::move(clobbers));
         }
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));

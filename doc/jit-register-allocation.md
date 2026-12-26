@@ -428,9 +428,10 @@ ordinary parallel set without a separate copy phase.
 
 ### Clobbers
 
-The scanner represents each clobber of register `r` as a **Late definition
-with `FixedLocation(r)` and no subsequent uses**. Its live range covers
-`[L, N)`.
+The backend supplies an ordered list of clobbers. Each entry names a
+physical location and its allocation type. For a register or fixed stack
+cell `p`, the scanner creates a **Late definition with `FixedLocation(p)`
+and no uses**. Its live range covers `[L, N)`.
 
 For example, a call may read `x1` Early and clobber it Late. The two
 intervals touch, so the input can use `x1`. A Late input or a value live
@@ -441,11 +442,13 @@ register from the clobber set. The [constraint validator](../src/jit/allocation_
 rejects a collision with a fixed result. The scanner records every supplied
 clobber, including registers outside the allocatable pool.
 
-The anchor pairs the instruction ID with the clobber index in register
-class and register number order. The fixed requirement identifies the
-register. The definition produces an arbitrary
-unused value and requires no emitted copy. Once isolated, it has the highest
-rank as an unsplittable fixed-location slice.
+The same timing lets a call read an outgoing argument Early and reserve
+its cell Late. An incoming parameter at the same offset belongs to a
+different area and remains available.
+
+The anchor pairs the instruction ID with the entry's index in the backend
+list. The definition requires no emitted copy. Once isolated, it has the
+highest rank as an unsplittable fixed-location slice.
 
 ### Forwarding guards
 

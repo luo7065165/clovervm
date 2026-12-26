@@ -9,6 +9,7 @@
 #include <array>
 #include <span>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -438,14 +439,48 @@ namespace cl::jit
             "different value representation");
     }
 
+    TEST(JitAllocationConstraints, StackClobberReservesOnlyItsCellAtLate)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::Core);
+        TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
+        MovInstruction move = builder.make_instruction<MovInstruction>(source);
+        const auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 32});
+        const auto incoming =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32});
+        const auto validate = [&](PhysicalLocation input, AccessTiming timing,
+                                  PhysicalLocation result,
+                                  std::vector<Clobber> clobbers) {
+            InstructionAllocationConstraints constraints(
+                move, {{0, timing, LocationRequirement::fixed(input)}},
+                ResultConstraint{AccessTiming::Late,
+                                 LocationRequirement::fixed(result)},
+                {}, std::move(clobbers));
+            constraints.validate(*session.storage());
+        };
+        const Clobber clobber{outgoing, AllocationType::GPR64Raw};
+        const auto reg = PhysicalLocation::reg(x0);
+        validate(outgoing, AccessTiming::Early, reg, {clobber});
+        validate(incoming, AccessTiming::Late, reg, {clobber});
+        EXPECT_DEATH(validate(outgoing, AccessTiming::Late, reg, {clobber}),
+                     "clobber collides with a fixed late input");
+        EXPECT_DEATH(
+            validate(incoming, AccessTiming::Early, outgoing, {clobber}),
+            "clobber collides with a fixed result");
+        EXPECT_DEATH(
+            validate(incoming, AccessTiming::Early, reg, {clobber, clobber}),
+            "duplicate JIT clobber");
+    }
+
     TEST(JitAllocationConstraints, ValidatesClobberCollisions)
     {
         CompilationSession session{test::compiler_thread()};
         GraphBuilder builder(session, IRLevel::Core);
         TaggedValueRef source(builder.make_instruction<ParameterInstruction>());
         MovInstruction move = builder.make_instruction<MovInstruction>(source);
-        RegisterSet x0_clobber;
-        x0_clobber.insert(x0);
+        const std::vector<Clobber> x0_clobber{
+            {PhysicalLocation::reg(x0), AllocationType::GPR64Raw}};
 
         // A clobber may follow an early fixed use.
         InstructionAllocationConstraints allowed(
@@ -454,7 +489,8 @@ namespace cl::jit
                 AccessTiming::Late,
                 LocationRequirement::any_register(RegisterClass::GPR)},
             {}, x0_clobber);
-        EXPECT_TRUE(allowed.clobbers().contains(x0));
+        ASSERT_EQ(1u, allowed.clobbers().size());
+        EXPECT_EQ(PhysicalLocation::reg(x0), allowed.clobbers()[0].location);
 
         EXPECT_DEATH(
             {
@@ -510,8 +546,8 @@ namespace cl::jit
         F64Ref rhs(builder.make_instruction<ParameterF64Instruction>());
         AddF64Instruction add =
             builder.make_instruction<AddF64Instruction>(lhs, rhs);
-        RegisterSet d0_clobber;
-        d0_clobber.insert(d0);
+        const std::vector<Clobber> d0_clobber{
+            {PhysicalLocation::reg(d0), AllocationType::SIMD64}};
         EXPECT_DEATH(
             {
                 InstructionAllocationConstraints invalid(

@@ -43,7 +43,7 @@ namespace cl::jit::regalloc
                             def.requirement.kind() ==
                                 LocationRequirement::Kind::AnyRegister);
                 return def.anchor.kind() == Clobber &&
-                       def.position == late(def.position) && fixed_register;
+                       def.position == late(def.position) && fixed != nullptr;
             }
 
             Position earliest = next(def.position);

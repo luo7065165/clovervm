@@ -153,16 +153,19 @@ namespace cl::jit
                                                     std::move(input_overrides));
         }
 
-        RegisterSet aarch64_aapcs_call_clobbers()
+        std::vector<Clobber> aarch64_aapcs_call_clobbers()
         {
-            RegisterSet result;
+            std::vector<Clobber> result;
+            result.reserve(15 + SIMDAllocationOrder.size());
             for(uint8_t number = 1; number <= 15; ++number)
             {
-                result.insert(gpr(number));
+                result.push_back({PhysicalLocation::reg(gpr(number)),
+                                  AllocationType::GPR64Raw});
             }
             for(PhysicalRegister reg: SIMDAllocationOrder)
             {
-                result.insert(reg);
+                result.push_back(
+                    {PhysicalLocation::reg(reg), AllocationType::SIMD64});
             }
             return result;
         }
