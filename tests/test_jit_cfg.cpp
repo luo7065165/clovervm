@@ -13,6 +13,8 @@
 #include <array>
 #include <span>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace cl::jit
 {
@@ -43,7 +45,7 @@ namespace cl::jit
         void expect_invalid_trusted_handler_arity(size_t arity)
         {
             CompilationSession session{test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::Core);
+            auto builder = GraphBuilder::core(session);
             Block *entry = builder.emplace_block();
             TaggedValueRef value =
                 emplace_constant(builder, entry, Value::True());
@@ -57,6 +59,55 @@ namespace cl::jit
             expect_invalid_with(builder, "unsupported trusted-handler arity");
         }
     }  // namespace
+
+    TEST(JitCfg, ReferenceMapsBelongToEachGraph)
+    {
+        CompilationSession session{test::compiler_thread()};
+        const auto finish = [](GraphBuilder &builder) {
+            Block *entry = builder.emplace_block();
+            auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(value));
+            return builder.finalize();
+        };
+
+        auto core = GraphBuilder::core(session);
+        EXPECT_EQ(0u, finish(core)->reference_map_count());
+
+        auto ssa = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId first = ssa.emplace_reference_map();
+        const ReferenceMapId second = ssa.emplace_reference_map();
+        EXPECT_EQ(ReferenceMapId(0), first);
+        EXPECT_EQ(ReferenceMapId(1), second);
+        const ControlFlowGraph *source = finish(ssa);
+        ASSERT_EQ(2u, source->reference_map_count());
+
+        const auto spill =
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        std::vector<ReferenceMap> maps(source->reference_map_count());
+        maps[second.value()].locations.push_back(spill);
+        auto machine = GraphBuilder::machine(session, std::move(maps));
+        const ControlFlowGraph *output = finish(machine);
+        ASSERT_EQ(2u, output->reference_map_count());
+        EXPECT_TRUE(output->reference_map(first).empty());
+        ASSERT_EQ(1u, output->reference_map(second).size());
+        EXPECT_EQ(spill, output->reference_map(second).front());
+        EXPECT_TRUE(source->reference_map(first).empty());
+        EXPECT_TRUE(source->reference_map(second).empty());
+
+        auto other = GraphBuilder::machine_ssa(session);
+        EXPECT_EQ(first, other.emplace_reference_map());
+        EXPECT_EQ(1u, finish(other)->reference_map_count());
+    }
+
+    TEST(JitCfg, OnlyMachineSSABuildersAppendReferenceMaps)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto core = GraphBuilder::core(session);
+        auto machine = GraphBuilder::machine(session, {});
+        EXPECT_DEATH((void)core.emplace_reference_map(), "only MachineSSA");
+        EXPECT_DEATH((void)machine.emplace_reference_map(), "only MachineSSA");
+    }
 
     TEST(JitCfg, ConditionalBranchExposesSemanticAndGenericEdges)
     {
