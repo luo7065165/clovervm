@@ -3823,6 +3823,7 @@ def replace_equal():
                     lower_to_aarch64_machine_ir(session, *graph, {});
                 ASSERT_TRUE(allocation);
                 const auto &output = allocation.value();
+                EXPECT_EQ(0u, output.outgoing_argument_slots);
                 const auto &machine = *output.graph;
                 const auto instructions =
                     machine.normal_entry_block()->instructions();

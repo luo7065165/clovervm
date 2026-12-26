@@ -50,6 +50,8 @@ namespace cl::jit
             return Result<RegisterAllocatedCFG, AArch64CompilationError>::error(
                 std::move(allocation).error());
         }
+        allocation.value().outgoing_argument_slots =
+            constraints.value().outgoing_argument_slots();
         if(options.observer != nullptr)
         {
             const RegisterAllocatedCFG &machine = allocation.value();

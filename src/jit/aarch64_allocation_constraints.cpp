@@ -4,6 +4,7 @@
 #include "jit/control_flow_graph.h"
 #include "runtime/fatal.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <limits>
@@ -197,6 +198,40 @@ namespace cl::jit
             return result;
         }
 
+        uint32_t first_managed_argument(Instruction instruction)
+        {
+            using Call = ManagedCallWithRefMapInstruction;
+            using ClosureCall = ManagedClosureCallWithRefMapInstruction;
+            assert(Call::accepts_kind(instruction.kind()) ||
+                   ClosureCall::accepts_kind(instruction.kind()));
+            return ClosureCall::accepts_kind(instruction.kind())
+                       ? ClosureCall::arguments_operand_index
+                       : Call::arguments_operand_index;
+        }
+
+        uint32_t count_outgoing_argument_slots(const ControlFlowGraph &graph)
+        {
+            uint32_t slots = 0;
+            for(const Block *block: graph.blocks())
+            {
+                for(Instruction instruction: block->instructions())
+                {
+                    if(instruction.kind() !=
+                           InstructionKind::ManagedCallWithRefMap &&
+                       instruction.kind() !=
+                           InstructionKind::ManagedClosureCallWithRefMap)
+                        continue;
+                    const uint32_t arity = instruction.operand_count() -
+                                           first_managed_argument(instruction);
+                    if(arity > PlatformIntegerArgumentRegisterCount)
+                        slots = std::max(
+                            slots,
+                            arity - PlatformIntegerArgumentRegisterCount);
+                }
+            }
+            return slots;
+        }
+
         InstructionAllocationConstraints managed_call_constraints(
             Instruction instruction, uint32_t first_argument,
             std::vector<ProgramValueUseConstraint> input_overrides)
@@ -294,6 +329,8 @@ namespace cl::jit
     Result<AllocationConstraints, RegisterAllocationError>
     make_aarch64_allocation_constraints(const ControlFlowGraph &graph)
     {
+        using ConstraintResult =
+            Result<AllocationConstraints, RegisterAllocationError>;
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::MachineSSA);
         const Block *entry = graph.normal_entry_block();
@@ -310,9 +347,11 @@ namespace cl::jit
                 ? graph.bytecode_state_order()->n_parameters()
                 : entry->parameters().size();
         if(parameter_count > max_parameters)
-            return Result<AllocationConstraints, RegisterAllocationError>::
-                error(RegisterAllocationError::FrameOffsetOverflow);
+            return ConstraintResult::error(
+                RegisterAllocationError::FrameOffsetOverflow);
 
+        const uint32_t outgoing_argument_slots =
+            count_outgoing_argument_slots(graph);
         std::vector<InstructionAllocationConstraints> overrides;
         overrides.reserve(entry->parameters().size() + graph.blocks().size());
 
@@ -472,20 +511,14 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ManagedClosureCallWithRefMap)
                     {
-                        using Call = ManagedCallWithRefMapInstruction;
-                        using ClosureCall =
-                            ManagedClosureCallWithRefMapInstruction;
                         const uint32_t first_argument =
-                            ClosureCall::accepts_kind(instruction.kind())
-                                ? ClosureCall::arguments_operand_index
-                                : Call::arguments_operand_index;
+                            first_managed_argument(instruction);
                         if(instruction.operand_count() - first_argument >
                            PlatformIntegerArgumentRegisterCount)
                         {
-                            return Result<AllocationConstraints,
-                                          RegisterAllocationError>::
-                                error(RegisterAllocationError::
-                                          UnsupportedManagedCallArity);
+                            return ConstraintResult::error(
+                                RegisterAllocationError::
+                                    UnsupportedManagedCallArity);
                         }
                         overrides.push_back(managed_call_constraints(
                             instruction, first_argument,
@@ -501,10 +534,9 @@ namespace cl::jit
                         if(instruction.operand_count() >=
                            PlatformIntegerArgumentRegisterCount)
                         {
-                            return Result<AllocationConstraints,
-                                          RegisterAllocationError>::
-                                error(RegisterAllocationError::
-                                          UnsupportedNativeCallArity);
+                            return ConstraintResult::error(
+                                RegisterAllocationError::
+                                    UnsupportedNativeCallArity);
                         }
                         overrides.push_back(native_call_constraints(
                             instruction, std::move(input_overrides)));
@@ -533,8 +565,8 @@ namespace cl::jit
             {RegisterClass::GPR, GPRAllocationOrder, GPRScratchRegisters,
              preserved_gprs},
             {RegisterClass::SIMD, SIMDAllocationOrder, SIMDScratchRegisters});
-        return Result<AllocationConstraints, RegisterAllocationError>::ok(
-            AllocationConstraints(std::move(target), std::move(overrides)));
+        return ConstraintResult::ok(AllocationConstraints(
+            std::move(target), std::move(overrides), outgoing_argument_slots));
     }
 
 }  // namespace cl::jit

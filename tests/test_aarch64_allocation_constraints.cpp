@@ -468,6 +468,7 @@ namespace cl::jit
         auto result = make_aarch64_allocation_constraints(graph);
         ASSERT_TRUE(result);
         const auto &constraints = result.value();
+        EXPECT_EQ(0u, constraints.outgoing_argument_slots());
         ASSERT_TRUE(regalloc::scan_live_ranges(graph, constraints));
         for(Instruction call: calls)
         {

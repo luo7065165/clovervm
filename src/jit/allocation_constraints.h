@@ -9,6 +9,7 @@
 #include "runtime/fatal.h"
 
 #include <cassert>
+#include <cstdint>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -191,9 +192,11 @@ namespace cl::jit
     public:
         AllocationConstraints(
             AllocationTarget target,
-            std::vector<InstructionAllocationConstraints> instruction_overrides)
+            std::vector<InstructionAllocationConstraints> instruction_overrides,
+            uint32_t outgoing_argument_slots = 0)
             : target_(std::move(target)),
-              instruction_overrides_(std::move(instruction_overrides))
+              instruction_overrides_(std::move(instruction_overrides)),
+              outgoing_argument_slots_(outgoing_argument_slots)
         {
         }
 
@@ -205,9 +208,16 @@ namespace cl::jit
             return instruction_overrides_;
         }
 
+        // Number of Value slots, excluding alignment padding.
+        uint32_t outgoing_argument_slots() const
+        {
+            return outgoing_argument_slots_;
+        }
+
     private:
         AllocationTarget target_;
         std::vector<InstructionAllocationConstraints> instruction_overrides_;
+        uint32_t outgoing_argument_slots_;
     };
 
     AllocationType

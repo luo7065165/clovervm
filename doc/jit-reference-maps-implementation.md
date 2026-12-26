@@ -296,14 +296,16 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 10b. Size the outgoing argument area
 
-- [ ] Compute the maximum managed overflow count before assigning any
-  call's constraints. Return the outgoing reservation separately from
-  the spill extent in the allocated CFG.
+- [x] Compute the maximum managed overflow count before assigning any
+  call's constraints. Store the count in `AllocationConstraints` and let
+  the backend copy it to the allocated CFG separately from the spill extent.
+  Exclude closure operands and alignment padding.
 
 ### 10c. Constrain outgoing arguments and clobbers
 
 - [ ] For zero-based `i >= 8`, use Early `OutgoingCallArgument(8 * (i - 8))`
   in the caller. Remove the temporary managed call arity restriction.
+  Check the nonzero reservation on the allocated CFG for mixed arities.
 - [ ] Reserve every outgoing argument cell with a Late clobber at each
   mapped call, including native calls and managed calls with no overflow.
   Exclude alignment padding. Polls preserve the entire outgoing area.

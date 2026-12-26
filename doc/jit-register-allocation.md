@@ -72,6 +72,11 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
   session owns the rebuilt graph. The result keeps the spill extent and
   `EffectiveAssignments`, which owns the occurrence map and the ID overlay
   for rebuilt branches. The schedule can be discarded.
+- The [AArch64 constraint builder](../src/jit/aarch64_allocation_constraints.cpp)
+  records the maximum number of outgoing stack arguments in
+  `AllocationConstraints`. After materialization the [backend](../src/jit/aarch64_backend.cpp)
+  copies this count to `RegisterAllocatedCFG::outgoing_argument_slots`.
+  The count excludes alignment padding and is separate from the spill extent.
 
 The [driver errors](../src/jit/register_allocation_error.h) distinguish
 unsupported arities (`UnsupportedEntryArity`, `UnsupportedNativeCallArity`
