@@ -60,7 +60,7 @@
 
 namespace cl
 {
-    static constexpr int8_t KeywordDestKwargsDict = 0;
+    static constexpr int32_t KeywordDestKwargsDict = 0;
 
     static int64_t count_redundant_sign_bits(int64_t value)
     {
@@ -103,7 +103,7 @@ namespace cl
 
 #define START_BINARY_REG_ACC()                                                 \
     START(2);                                                                  \
-    int8_t reg = pc[1];                                                        \
+    int32_t reg = int8_t(pc[1]);                                               \
     Value a = fp[reg];                                                         \
     Value b = accumulator
 
@@ -289,9 +289,9 @@ namespace cl
 
     NOINLINE INTERP_CC Value unbound_local_error(PARAMS)
     {
-        int8_t reg = pc[1];
-        uint32_t slot_idx = code_object->decode_reg(reg);
-        assert(slot_idx < code_object->local_scope.extract()->size());
+        int32_t reg = int8_t(pc[1]);
+        RegisterIndex slot_idx = code_object->register_for_frame_offset(reg);
+        assert(uint32_t(slot_idx) < code_object->local_scope.extract()->size());
         {
             TValue<String> name =
                 code_object->local_scope.extract()->get_name_by_slot_index(
@@ -314,11 +314,12 @@ namespace cl
 
     NOINLINE INTERP_CC Value empty_cell_error(PARAMS)
     {
-        uint32_t slot_idx = code_object->decode_reg(int8_t(pc[1]));
-        uint32_t first_local =
-            code_object->get_padded_n_parameters() + FrameHeaderSize;
+        RegisterIndex slot_idx =
+            code_object->register_for_frame_offset(int8_t(pc[1]));
+        RegisterIndex first_local =
+            int32_t(code_object->get_padded_n_parameters()) + FrameHeaderSize;
         if(slot_idx < first_local ||
-           slot_idx - first_local >= code_object->n_freevars)
+           uint32_t(slot_idx - first_local) >= code_object->n_freevars)
         {
             MUSTTAIL return unbound_local_error(ARGS);
         }
@@ -664,7 +665,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->encode_reg(slot_idx)];
+            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -682,17 +683,17 @@ namespace cl
         return Expected<void>::ok();
     }
 
-    static constexpr uint32_t ClassBodyNameParameter = 0;
-    static constexpr uint32_t ClassBodyBasesParameter = 1;
+    static constexpr RegisterIndex ClassBodyNameParameter = 0;
+    static constexpr RegisterIndex ClassBodyBasesParameter = 1;
 
     static Expected<Value> build_class_from_frame(ThreadState *thread,
                                                   Value *fp,
                                                   CodeObject *body_code)
     {
         TValue<String> class_name = TValue<String>::from_value_assumed(
-            fp[body_code->encode_reg(ClassBodyNameParameter)]);
+            fp[body_code->frame_offset_for_register(ClassBodyNameParameter)]);
         TValue<Tuple> bases = TValue<Tuple>::from_value_assumed(
-            fp[body_code->encode_reg(ClassBodyBasesParameter)]);
+            fp[body_code->frame_offset_for_register(ClassBodyBasesParameter)]);
 
         StackRoot<TValue<ClassObject>> cls(
             thread, CL_TRY(ClassObject::make(
@@ -706,7 +707,7 @@ namespace cl
                 continue;
             }
 
-            Value value = fp[body_code->encode_reg(slot_idx)];
+            Value value = fp[body_code->frame_offset_for_register(slot_idx)];
             if(value.is_not_present())
             {
                 continue;
@@ -888,7 +889,7 @@ namespace cl
         }
 
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         fp[reg] = thread->pending_exception_object().raw_value();
         thread->clear_pending_exception();
         COMPLETE();
@@ -974,7 +975,7 @@ namespace cl
 
     NOINLINE INTERP_CC Value raise_unwind_with_context(PARAMS)
     {
-        int8_t context_reg = pc[1];
+        int32_t context_reg = int8_t(pc[1]);
         TValue<Exception> raised =
             make_raise_exception_object(thread, accumulator);
         INTERP_TRY(set_exception_context(thread, raised, fp[context_reg]));
@@ -1039,7 +1040,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_floordiv(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
 
@@ -1094,7 +1095,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_mod(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
 
@@ -1365,7 +1366,7 @@ namespace cl
                                 const CallTargetDescriptor &target,
                                 uint32_t n_pos_args, uint32_t n_kw_args,
                                 uint32_t default_fill_start_slot,
-                                std::unique_ptr<int8_t[]> keyword_dest_regs)
+                                std::unique_ptr<int32_t[]> keyword_dest_regs)
     {
         TValue<Function> fun = target.function;
         cache.guard = target.guard;
@@ -1437,8 +1438,8 @@ namespace cl
             filled[idx] = true;
         }
 
-        std::unique_ptr<int8_t[]> keyword_dest_regs =
-            std::make_unique<int8_t[]>(n_kw_args);
+        std::unique_ptr<int32_t[]> keyword_dest_regs =
+            std::make_unique<int32_t[]>(n_kw_args);
         CodeObject *target_code_object = function->code_object.extract();
         FunctionKeywordRemap &remap =
             target_code_object->function_keyword_remap;
@@ -1485,7 +1486,7 @@ namespace cl
 
             filled[parameter_idx] = true;
             keyword_dest_regs[kw_idx] =
-                target_code_object->encode_reg(parameter_idx);
+                target_code_object->frame_offset_for_register(parameter_idx);
             assert(keyword_dest_regs[kw_idx] != KeywordDestKwargsDict);
         }
 
@@ -1550,7 +1551,7 @@ namespace cl
         {
             uint32_t default_idx = param_idx - first_default_slot;
             assert(default_idx < defaults.extract()->size());
-            new_fp[target_code_object->encode_reg(param_idx)] =
+            new_fp[target_code_object->frame_offset_for_register(param_idx)] =
                 defaults.extract()->item_unchecked(default_idx);
         }
     }
@@ -1650,8 +1651,8 @@ namespace cl
         uint32_t n_positional_parameters =
             fun.extract()->call_signature.function.n_positional_parameters;
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->encode_reg(n_positional_parameters)] =
-            varargs_tuple.raw_value();
+        new_fp[target_code_object->frame_offset_for_register(
+            n_positional_parameters)] = varargs_tuple.raw_value();
     }
 
     static ALWAYSINLINE uint32_t kwargs_parameter_idx(TValue<Function> fun)
@@ -1670,8 +1671,8 @@ namespace cl
                                                    TValue<Dict> kwargs_dict)
     {
         CodeObject *target_code_object = fun.extract()->code_object.extract();
-        new_fp[target_code_object->encode_reg(kwargs_parameter_idx(fun))] =
-            kwargs_dict.raw_value();
+        new_fp[target_code_object->frame_offset_for_register(
+            kwargs_parameter_idx(fun))] = kwargs_dict.raw_value();
     }
 
     static ALWAYSINLINE void enter_code_object_frame_from_prepared_args(
@@ -1870,7 +1871,7 @@ namespace cl
         copy_positional_arguments(caller_low - 1, args, n_positional);
         for(uint32_t idx = 0; idx < n_kw_args; ++idx)
         {
-            int8_t dest = cache.keyword_dest_regs[idx];
+            int32_t dest = cache.keyword_dest_regs[idx];
             if(dest != KeywordDestKwargsDict)
             {
                 new_fp[dest] = fp[first_kw_value_reg - int32_t(idx)];
@@ -1941,8 +1942,10 @@ namespace cl
         StackRoot<Value> live_prefix(thread, positional.prefix);
         if(mode == ExpandedCallMode::PureCollector && !positional.has_prefix())
         {
-            new_fp[target_code->encode_reg(0)] = positional.tuple.raw_value();
-            new_fp[target_code->encode_reg(1)] = keywords.raw_value();
+            new_fp[target_code->frame_offset_for_register(0)] =
+                positional.tuple.raw_value();
+            new_fp[target_code->frame_offset_for_register(1)] =
+                keywords.raw_value();
         }
         else if(CacheUse == ExpandedCallCacheUse::CallSite &&
                 cache.binding_plan != nullptr &&
@@ -3024,7 +3027,7 @@ namespace cl
     static_assert(method_load_continuation_offset ==
                   bytecode_length(Bytecode::LoadAttr));
 
-    static ALWAYSINLINE int8_t method_pair_operand(const uint8_t *pc)
+    static ALWAYSINLINE int32_t method_pair_operand(const uint8_t *pc)
     {
         return int8_t(pc[method_load_continuation_offset + 1]);
     }
@@ -3124,7 +3127,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_load_attr_cache_miss(PARAMS)
     {
         START(attribute_read_length<Mode>);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t const_offset = pc[2];
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
@@ -3267,7 +3270,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_store_attr_cache_miss(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t const_offset = pc[2];
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
@@ -3367,7 +3370,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_del_attr_cache_miss(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t const_offset = pc[2];
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
@@ -3436,7 +3439,7 @@ namespace cl
     static INTERP_CC Value op_ldar(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         accumulator = fp[reg];
         COMPLETE();
     }
@@ -3444,7 +3447,7 @@ namespace cl
     static INTERP_CC Value op_load_local_checked(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         accumulator = fp[reg];
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3456,7 +3459,7 @@ namespace cl
     static INTERP_CC Value op_make_cell(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         fp[reg] = thread->make_object_value<Cell>(fp[reg]).raw_value();
         COMPLETE();
     }
@@ -3464,7 +3467,7 @@ namespace cl
     static INTERP_CC Value op_load_cell_checked(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         accumulator = native_cast<Cell>(fp[reg])->value();
         if(unlikely(accumulator.is_not_present()))
         {
@@ -3476,7 +3479,7 @@ namespace cl
     static INTERP_CC Value op_store_cell(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         native_cast<Cell>(fp[reg])->set_value(thread, accumulator);
         COMPLETE();
     }
@@ -3484,7 +3487,7 @@ namespace cl
     static INTERP_CC Value op_del_cell(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Cell *cell = native_cast<Cell>(fp[reg]);
         if(unlikely(cell->value().is_not_present()))
         {
@@ -3538,7 +3541,7 @@ namespace cl
     static INTERP_CC Value op_star(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         fp[reg] = accumulator;
 
         COMPLETE();
@@ -3547,8 +3550,8 @@ namespace cl
     static INTERP_CC Value op_mov(PARAMS)
     {
         START(3);
-        int8_t dst_reg = pc[1];
-        int8_t src_reg = pc[2];
+        int32_t dst_reg = int8_t(pc[1]);
+        int32_t src_reg = int8_t(pc[2]);
         fp[dst_reg] = fp[src_reg];
 
         COMPLETE();
@@ -3557,7 +3560,7 @@ namespace cl
     static INTERP_CC Value op_mov_smi(PARAMS)
     {
         START(bytecode_length(Bytecode::MovSmi));
-        int8_t dst_reg = pc[1];
+        int32_t dst_reg = int8_t(pc[1]);
         int8_t smi = pc[2];
         fp[dst_reg] = Value::from_smi(smi);
         COMPLETE();
@@ -3566,7 +3569,7 @@ namespace cl
     static INTERP_CC Value op_del_local(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         if(unlikely(fp[reg].is_not_present()))
         {
             MUSTTAIL return unbound_local_error(ARGS);
@@ -3579,14 +3582,14 @@ namespace cl
     static INTERP_CC Value op_ldar##idx(PARAMS)                                \
     {                                                                          \
         START(1);                                                              \
-        int8_t reg = -idx - 1;                                                 \
+        int32_t reg = -idx - 1;                                                \
         accumulator = fp[reg];                                                 \
         COMPLETE();                                                            \
     }                                                                          \
     static INTERP_CC Value op_star##idx(PARAMS)                                \
     {                                                                          \
         START(1);                                                              \
-        int8_t reg = -idx - 1;                                                 \
+        int32_t reg = -idx - 1;                                                \
         fp[reg] = accumulator;                                                 \
         COMPLETE();                                                            \
     }
@@ -3760,7 +3763,7 @@ namespace cl
     static ALWAYSINLINE INTERP_CC Value op_load_attribute(PARAMS)
     {
         START(attribute_read_length<Mode>);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
         AttributeReadInlineCache &cache =
@@ -3823,7 +3826,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_store_attr_cached_slow(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
@@ -3871,7 +3874,7 @@ namespace cl
     static INTERP_CC Value op_store_attr(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
@@ -3906,7 +3909,7 @@ namespace cl
     static INTERP_CC Value op_del_attr(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[3];
         Value receiver = fp[reg];
         AttributeMutationInlineCache &cache =
@@ -3926,7 +3929,7 @@ namespace cl
 
     static INTERP_CC Value op_get_item(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
@@ -3953,8 +3956,8 @@ namespace cl
 
     static INTERP_CC Value op_set_item(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
-        int8_t value_reg = pc[2];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t value_reg = int8_t(pc[2]);
         uint8_t cache_idx = pc[3];
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
@@ -3969,7 +3972,7 @@ namespace cl
 
     static INTERP_CC Value op_del_item(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value receiver = fp[receiver_reg];
         Value key = accumulator;
@@ -3997,7 +4000,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_add_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4013,7 +4016,7 @@ namespace cl
 #define DEFINE_BINARY_REG_OPERATOR_HANDLER(function_name, table_id)            \
     NOINLINE static INTERP_CC Value function_name(PARAMS)                      \
     {                                                                          \
-        int8_t reg = pc[1];                                                    \
+        int32_t reg = int8_t(pc[1]);                                           \
         uint8_t cache_idx = pc[2];                                             \
         Value a = fp[reg];                                                     \
         Value b = accumulator;                                                 \
@@ -4069,8 +4072,8 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_ternary_pow(PARAMS)
     {
-        int8_t operand0_reg = pc[1];
-        int8_t operand1_reg = pc[2];
+        int32_t operand0_reg = int8_t(pc[1]);
+        int32_t operand1_reg = int8_t(pc[2]);
         uint8_t cache_idx = pc[3];
         Value operand0 = fp[operand0_reg];
         Value operand1 = fp[operand1_reg];
@@ -4137,7 +4140,7 @@ namespace cl
     static INTERP_CC Value op_add(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
@@ -4180,7 +4183,7 @@ namespace cl
     static INTERP_CC Value op_sub(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
@@ -4203,7 +4206,7 @@ namespace cl
     static INTERP_CC Value op_mul(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
@@ -4244,7 +4247,7 @@ namespace cl
     static INTERP_CC Value op_lshift(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
@@ -4296,7 +4299,7 @@ namespace cl
     static INTERP_CC Value op_rshift(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(unlikely(A_OR_B_NOT_SMI()))
@@ -4345,7 +4348,7 @@ namespace cl
     static INTERP_CC Value op_##name(PARAMS)                                   \
     {                                                                          \
         START(4);                                                              \
-        int8_t reg = pc[1];                                                    \
+        int32_t reg = int8_t(pc[1]);                                           \
         Value a = fp[reg];                                                     \
         Value b = accumulator;                                                 \
         if(unlikely(A_OR_B_NOT_SMI()))                                         \
@@ -4402,7 +4405,7 @@ namespace cl
     static INTERP_CC Value op_contains(PARAMS)
     {
         static constexpr uint32_t instr_len = 3;
-        int8_t needle_reg = pc[1];
+        int32_t needle_reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value container = accumulator;
         Value needle = fp[needle_reg];
@@ -4415,7 +4418,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_lt_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4429,7 +4432,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_le_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4443,7 +4446,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_ge_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4457,7 +4460,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_gt_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4471,7 +4474,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_eq_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4485,7 +4488,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_ne_dispatch(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t cache_idx = pc[2];
         Value a = fp[reg];
         Value b = accumulator;
@@ -4500,7 +4503,7 @@ namespace cl
     static INTERP_CC Value op_lt(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4517,7 +4520,7 @@ namespace cl
     static INTERP_CC Value op_le(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4534,7 +4537,7 @@ namespace cl
     static INTERP_CC Value op_ge(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4551,7 +4554,7 @@ namespace cl
     static INTERP_CC Value op_gt(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(both_smi_or_bool(a, b)))
@@ -4568,7 +4571,7 @@ namespace cl
     static INTERP_CC Value op_eq(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(!a.is_ptr() && !b.is_ptr()))
@@ -4586,7 +4589,7 @@ namespace cl
     static INTERP_CC Value op_ne(PARAMS)
     {
         START(4);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         Value a = fp[reg];
         Value b = accumulator;
         if(likely(!a.is_ptr() && !b.is_ptr()))
@@ -4716,7 +4719,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_dict_promote_string_keyed_slow(PARAMS)
     {
         START(2);
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::promote_string_keyed(
             thread, fp[receiver_reg].get_ptr<Dict>());
@@ -4725,7 +4728,7 @@ namespace cl
 
     static INTERP_CC Value op_dict_promote_string_keyed(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
@@ -4742,10 +4745,10 @@ namespace cl
     op_dict_try_string_keyed_setdefault_string_shape(PARAMS)
     {
         START(5);
-        int8_t receiver_reg = pc[1];
-        int8_t key_reg = pc[2];
-        int8_t default_reg = pc[3];
-        int8_t result_reg = pc[4];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t key_reg = int8_t(pc[2]);
+        int32_t default_reg = int8_t(pc[3]);
+        int32_t result_reg = int8_t(pc[4]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::StringKeyedSetDefaultResult result =
             TrustedDictBytecodeAccess::try_string_keyed_setdefault(
@@ -4758,7 +4761,7 @@ namespace cl
 
     static INTERP_CC Value op_dict_try_string_keyed_setdefault(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
@@ -4769,7 +4772,7 @@ namespace cl
         }
 
         START(5);
-        int8_t result_reg = pc[4];
+        int32_t result_reg = int8_t(pc[4]);
         fp[result_reg] = Value::None();
         accumulator = Value::False();
         COMPLETE();
@@ -4779,9 +4782,9 @@ namespace cl
     op_dict_try_string_keyed_pop_string_shape(PARAMS)
     {
         START(4);
-        int8_t receiver_reg = pc[1];
-        int8_t key_reg = pc[2];
-        int8_t result_reg = pc[3];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t key_reg = int8_t(pc[2]);
+        int32_t result_reg = int8_t(pc[3]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::StringKeyedPopResult result =
             TrustedDictBytecodeAccess::try_string_keyed_pop(
@@ -4793,7 +4796,7 @@ namespace cl
 
     static INTERP_CC Value op_dict_try_string_keyed_pop(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         Dict *dict = fp[receiver_reg].get_ptr<Dict>();
         if(unlikely(dict->get_shape() ==
@@ -4803,7 +4806,7 @@ namespace cl
         }
 
         START(4);
-        int8_t result_reg = pc[3];
+        int32_t result_reg = int8_t(pc[3]);
         fp[result_reg] = Value::None();
         accumulator = Value::from_smi(TrustedDictBytecodeAccess::PopGeneral);
         COMPLETE();
@@ -4812,9 +4815,9 @@ namespace cl
     static INTERP_CC Value op_dict_probe_start(PARAMS)
     {
         START(4);
-        int8_t receiver_reg = pc[1];
-        int8_t generation_reg = pc[2];
-        int8_t hash_idx_reg = pc[3];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t generation_reg = int8_t(pc[2]);
+        int32_t hash_idx_reg = int8_t(pc[3]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
 
@@ -4833,8 +4836,8 @@ namespace cl
     static INTERP_CC Value op_dict_probe_for_lookup(PARAMS)
     {
         START(3);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t hash_idx_reg = int8_t(pc[2]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4850,8 +4853,8 @@ namespace cl
     static INTERP_CC Value op_dict_probe_for_insert(PARAMS)
     {
         START(3);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t hash_idx_reg = int8_t(pc[2]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4867,7 +4870,7 @@ namespace cl
     static INTERP_CC Value op_dict_probe_advance(PARAMS)
     {
         START(2);
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
 
@@ -4882,7 +4885,7 @@ namespace cl
     static INTERP_CC Value op_dict_entry_key(PARAMS)
     {
         START(2);
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         accumulator = TrustedDictBytecodeAccess::entry_key(
@@ -4894,7 +4897,7 @@ namespace cl
     static INTERP_CC Value op_dict_entry_value(PARAMS)
     {
         START(2);
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(accumulator.is_smi());
         accumulator = TrustedDictBytecodeAccess::entry_value(
@@ -4906,11 +4909,11 @@ namespace cl
     static INTERP_CC Value op_dict_entry_still_matches(PARAMS)
     {
         START(6);
-        int8_t receiver_reg = pc[1];
-        int8_t generation_reg = pc[2];
-        int8_t hash_idx_reg = pc[3];
-        int8_t entry_idx_reg = pc[4];
-        int8_t candidate_key_reg = pc[5];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t generation_reg = int8_t(pc[2]);
+        int32_t hash_idx_reg = int8_t(pc[3]);
+        int32_t entry_idx_reg = int8_t(pc[4]);
+        int32_t candidate_key_reg = int8_t(pc[5]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[generation_reg].is_smi());
         assert(fp[hash_idx_reg].is_smi());
@@ -4929,7 +4932,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_dict_resize_for_insert_slow(PARAMS)
     {
         START(2);
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         TrustedDictBytecodeAccess::resize_for_insert(
             thread, fp[receiver_reg].get_ptr<Dict>());
@@ -4938,7 +4941,7 @@ namespace cl
 
     static INTERP_CC Value op_dict_resize_for_insert(PARAMS)
     {
-        int8_t receiver_reg = pc[1];
+        int32_t receiver_reg = int8_t(pc[1]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         if(unlikely(TrustedDictBytecodeAccess::needs_resize_for_insert(
                fp[receiver_reg].get_ptr<Dict>())))
@@ -4953,12 +4956,12 @@ namespace cl
     static INTERP_CC Value op_dict_insert_new(PARAMS)
     {
         START(7);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
-        int8_t first_tombstone_idx_reg = pc[3];
-        int8_t hash_reg = pc[4];
-        int8_t key_reg = pc[5];
-        int8_t value_reg = pc[6];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t hash_idx_reg = int8_t(pc[2]);
+        int32_t first_tombstone_idx_reg = int8_t(pc[3]);
+        int32_t hash_reg = int8_t(pc[4]);
+        int32_t key_reg = int8_t(pc[5]);
+        int32_t value_reg = int8_t(pc[6]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
@@ -4988,9 +4991,9 @@ namespace cl
     static INTERP_CC Value op_dict_overwrite_entry(PARAMS)
     {
         START(4);
-        int8_t receiver_reg = pc[1];
-        int8_t entry_idx_reg = pc[2];
-        int8_t value_reg = pc[3];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t entry_idx_reg = int8_t(pc[2]);
+        int32_t value_reg = int8_t(pc[3]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[entry_idx_reg].is_smi());
         assert(fp[entry_idx_reg].get_smi() >= 0);
@@ -5006,8 +5009,8 @@ namespace cl
     static INTERP_CC Value op_dict_delete_entry(PARAMS)
     {
         START(3);
-        int8_t receiver_reg = pc[1];
-        int8_t hash_idx_reg = pc[2];
+        int32_t receiver_reg = int8_t(pc[1]);
+        int32_t hash_idx_reg = int8_t(pc[2]);
         assert(has_native_layout<Dict>(fp[receiver_reg]));
         assert(fp[hash_idx_reg].is_smi());
         assert(fp[hash_idx_reg].get_smi() >= 0);
@@ -5249,7 +5252,7 @@ namespace cl
     {
         START(3);
         uint8_t const_offset = pc[1];
-        int8_t defaults_reg = pc[2];
+        int32_t defaults_reg = int8_t(pc[2]);
         TValue<CodeObject> code_obj = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[const_offset].value());
         TValue<Tuple> defaults =
@@ -5417,14 +5420,14 @@ namespace cl
     static INTERP_CC Value op_create_list(PARAMS)
     {
         START(3);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t n_items = pc[2];
 
         TValue<List> list = thread->make_object_value<List>(thread, n_items);
         for(uint8_t idx = 0; idx < n_items; ++idx)
         {
             list.extract()->set_item_unchecked(thread, idx,
-                                               fp[reg - int8_t(idx)]);
+                                               fp[reg - int32_t(idx)]);
         }
         accumulator = list.raw_value();
 
@@ -5434,7 +5437,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_list_append(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         assert(has_native_layout<List>(fp[reg]));
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
@@ -5447,8 +5450,8 @@ namespace cl
     op_dict_try_string_keyed_insert_if_absent(PARAMS)
     {
         START(5);
-        int8_t dict_reg = pc[1], key_reg = pc[2], value_reg = pc[3],
-               result_reg = pc[4];
+        int32_t dict_reg = int8_t(pc[1]), key_reg = int8_t(pc[2]),
+                value_reg = int8_t(pc[3]), result_reg = int8_t(pc[4]);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Dict *dict = fp[dict_reg].get_ptr<Dict>();
         fp[result_reg] = Value::None();
@@ -5474,7 +5477,8 @@ namespace cl
     NOINLINE static INTERP_CC Value op_dict_next_entry(PARAMS)
     {
         START(4);
-        int8_t source_reg = pc[1], index_reg = pc[2], entry_reg = pc[3];
+        int32_t source_reg = int8_t(pc[1]), index_reg = int8_t(pc[2]),
+                entry_reg = int8_t(pc[3]);
         assert(has_native_layout<Dict>(fp[source_reg]));
         assert(fp[index_reg].is_smi() && fp[index_reg].get_smi() >= 0);
         size_t index = static_cast<size_t>(fp[index_reg].get_smi());
@@ -5495,7 +5499,7 @@ namespace cl
         Shape *shape = accumulator.is_ptr()
                            ? accumulator.get_ptr<Object>()->get_shape()
                            : nullptr;
-        int8_t callable_reg = pc[1], dict_reg = pc[2];
+        int32_t callable_reg = int8_t(pc[1]), dict_reg = int8_t(pc[2]);
         const bool exact_general =
             shape == thread->get_exact_dict_general_shape();
         bool copy_source = shape == thread->get_exact_dict_string_key_shape();
@@ -5546,7 +5550,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_merge_call_keywords(PARAMS)
     {
-        int8_t callable_reg = pc[1], dict_reg = pc[2];
+        int32_t callable_reg = int8_t(pc[1]), dict_reg = int8_t(pc[2]);
         assert(has_native_layout<Dict>(fp[dict_reg]));
         Shape *source_shape = accumulator.is_ptr()
                                   ? accumulator.get_ptr<Object>()->get_shape()
@@ -5588,7 +5592,8 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_add_call_keyword(PARAMS)
     {
-        int8_t callable_reg = pc[1], dict_reg = pc[2], value_reg = pc[4];
+        int32_t callable_reg = int8_t(pc[1]), dict_reg = int8_t(pc[2]),
+                value_reg = int8_t(pc[4]);
         TValue<String> key = TValue<String>::from_value_assumed(
             code_object->constant_table[pc[3]].value());
         assert(is_exact_string(thread, key.raw_value()));
@@ -5625,7 +5630,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_list_extend(PARAMS)
     {
-        int8_t builder_reg = pc[1];
+        int32_t builder_reg = int8_t(pc[1]);
         assert(has_native_layout<List>(fp[builder_reg]));
         List *builder = fp[builder_reg].get_ptr<List>();
         assert(builder->get_shape() == thread->get_exact_list_shape());
@@ -5664,7 +5669,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_list_to_tuple(PARAMS)
     {
         START(2);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         assert(has_native_layout<List>(fp[reg]));
         List *builder = fp[reg].get_ptr<List>();
         assert(builder->get_shape() ==
@@ -5675,7 +5680,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_to_exact_tuple_slow(PARAMS)
     {
-        int8_t source_reg = pc[1];
+        int32_t source_reg = int8_t(pc[1]);
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_tuple_function();
@@ -5692,7 +5697,7 @@ namespace cl
 
     NOINLINE static INTERP_CC Value op_to_exact_list_slow(PARAMS)
     {
-        int8_t source_reg = pc[1];
+        int32_t source_reg = int8_t(pc[1]);
 
         TValue<Function> function =
             thread->get_machine()->iterable_to_exact_list_function();
@@ -5736,7 +5741,7 @@ namespace cl
     static INTERP_CC Value op_create_tuple(PARAMS)
     {
         START(3);
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         uint8_t n_items = pc[2];
 
         accumulator =
@@ -5748,7 +5753,7 @@ namespace cl
     static INTERP_CC Value op_create_binary_slice(PARAMS)
     {
         START(2);
-        int8_t start_reg = pc[1];
+        int32_t start_reg = int8_t(pc[1]);
 
         accumulator =
             make_slice(thread, fp[start_reg], accumulator, Value::None())
@@ -5760,8 +5765,8 @@ namespace cl
     static INTERP_CC Value op_create_ternary_slice(PARAMS)
     {
         START(3);
-        int8_t start_reg = pc[1];
-        int8_t stop_reg = pc[2];
+        int32_t start_reg = int8_t(pc[1]);
+        int32_t stop_reg = int8_t(pc[2]);
 
         accumulator =
             make_slice(thread, fp[start_reg], fp[stop_reg], accumulator)
@@ -5771,7 +5776,7 @@ namespace cl
     }
 
     [[nodiscard]] NOINLINE static Expected<TValue<Dict>>
-    create_dict_literal(ThreadState *thread, Value *fp, int8_t reg,
+    create_dict_literal(ThreadState *thread, Value *fp, int32_t reg,
                         uint8_t n_items)
     {
         // Insertion may execute __hash__ or __eq__ and run reclamation. The
@@ -5813,7 +5818,7 @@ namespace cl
     {
         static constexpr uint32_t create_class_instr_len = 3;
         uint8_t body_const_offset = pc[1];
-        int8_t first_arg_reg = pc[2];
+        int32_t first_arg_reg = int8_t(pc[2]);
         TValue<CodeObject> body_code = TValue<CodeObject>::from_value_assumed(
             code_object->constant_table[body_const_offset].value());
 
@@ -6049,7 +6054,7 @@ namespace cl
     NOINLINE static INTERP_CC Value op_call_positional_cached(PARAMS)
     {
         static constexpr uint32_t call_instr_len = 5;
-        int8_t first_arg_reg = pc[2];
+        int32_t first_arg_reg = int8_t(pc[2]);
         uint32_t n_args = pc[3];
         FunctionCallInlineCache &call_cache =
             code_object->inline_caches.function_call_caches[pc[4]];
@@ -6101,7 +6106,7 @@ namespace cl
     {
         static constexpr uint32_t call_instr_len = 4;
         uint8_t const_offset = pc[1];
-        int8_t first_arg_reg = pc[2];
+        int32_t first_arg_reg = int8_t(pc[2]);
         uint8_t n_args = pc[3];
         CodeObject *target_code_object = native_cast<CodeObject>(
             code_object->constant_table[const_offset].value());
@@ -6118,8 +6123,8 @@ namespace cl
     static INTERP_CC Value op_call_positional(PARAMS)
     {
         static constexpr uint32_t call_instr_len = 5;
-        int8_t callable_reg = pc[1];
-        int8_t first_arg_reg = pc[2];
+        int32_t callable_reg = int8_t(pc[1]);
+        int32_t first_arg_reg = int8_t(pc[2]);
         uint8_t n_args = pc[3];
         uint8_t cache_idx = pc[4];
         Value fun = fp[callable_reg];
@@ -6242,9 +6247,9 @@ namespace cl
     NOINLINE static INTERP_CC Value op_call_keyword_cached(PARAMS)
     {
         static constexpr uint32_t call_instr_len = 8;
-        int8_t first_arg_reg = pc[2];
+        int32_t first_arg_reg = int8_t(pc[2]);
         uint32_t n_pos_args = pc[3];
-        int8_t first_kw_value_reg = pc[4];
+        int32_t first_kw_value_reg = int8_t(pc[4]);
         uint8_t n_kw_args = pc[5];
         uint8_t keyword_names_idx = pc[6];
         KeywordCallInlineCache &cache =
@@ -6299,10 +6304,10 @@ namespace cl
     static INTERP_CC Value op_call_keyword(PARAMS)
     {
         static constexpr uint32_t call_instr_len = 8;
-        int8_t callable_reg = pc[1];
-        int8_t first_arg_reg = pc[2];
+        int32_t callable_reg = int8_t(pc[1]);
+        int32_t first_arg_reg = int8_t(pc[2]);
         uint8_t n_pos_args = pc[3];
-        int8_t first_kw_value_reg = pc[4];
+        int32_t first_kw_value_reg = int8_t(pc[4]);
         uint8_t n_kw_args = pc[5];
         uint8_t keyword_names_idx = pc[6];
         uint8_t cache_idx = pc[7];
@@ -7196,7 +7201,7 @@ namespace cl
 
     static INTERP_CC Value op_for_iter(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         int16_t rel_target = read_int16_le(&pc[2]);
         Value iterator_value = fp[reg];
 
@@ -7255,7 +7260,7 @@ namespace cl
 
     static INTERP_CC Value op_for_prep_range1(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         int16_t rel_target = read_int16_le(&pc[2]);
         Value callable = fp[reg];
         pc += 4;
@@ -7277,7 +7282,7 @@ namespace cl
 
     static INTERP_CC Value op_for_prep_range2(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         int16_t rel_target = read_int16_le(&pc[2]);
         Value callable = fp[reg];
         pc += 4;
@@ -7301,7 +7306,7 @@ namespace cl
 
     static INTERP_CC Value op_for_prep_range3(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         int16_t rel_target = read_int16_le(&pc[2]);
         Value callable = fp[reg];
         pc += 4;
@@ -7332,7 +7337,7 @@ namespace cl
 
     static INTERP_CC Value op_for_iter_range1(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         int16_t rel_target = read_int16_le(&pc[2]);
         Value current = fp[reg];
         Value stop = fp[reg - 1];
@@ -7367,7 +7372,7 @@ namespace cl
 
     static INTERP_CC Value op_for_iter_range_step(PARAMS)
     {
-        int8_t reg = pc[1];
+        int32_t reg = int8_t(pc[1]);
         int16_t rel_target = read_int16_le(&pc[2]);
         Value current = fp[reg];
         Value stop = fp[reg - 1];

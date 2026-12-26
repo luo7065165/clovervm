@@ -38,16 +38,22 @@ namespace cl
 
     BytecodeInstruction BytecodeInstructionIterator::operator*() const
     {
-        assert(pc_offset_ < end_pc_offset_);
-        return decoder_->decode_instruction_at(pc_offset_);
+        assert(index_ < end_);
+        return decoder_->decode_instruction_at(
+            decoder_->instruction_offsets_[index_]);
     }
 
     BytecodeInstructionIterator &BytecodeInstructionIterator::operator++()
     {
-        assert(pc_offset_ < end_pc_offset_);
-        Bytecode opcode = Bytecode(decoder_->code_object_.code[pc_offset_]);
-        pc_offset_ += bytecode_length(opcode);
-        assert(pc_offset_ <= end_pc_offset_);
+        assert(index_ < end_);
+        ++index_;
+        return *this;
+    }
+
+    BytecodeInstructionIterator &BytecodeInstructionIterator::operator--()
+    {
+        assert(index_ > first_);
+        --index_;
         return *this;
     }
 
@@ -57,14 +63,21 @@ namespace cl
         build_blocks();
     }
 
+    uint32_t BytecodeDecoder::instruction_index_at(uint32_t pc_offset) const
+    {
+        // The final offset is the exclusive end of the instruction range.
+        std::vector<uint32_t>::const_iterator position =
+            std::lower_bound(instruction_offsets_.begin(),
+                             instruction_offsets_.end() - 1, pc_offset);
+        return static_cast<uint32_t>(position - instruction_offsets_.begin());
+    }
+
     void BytecodeDecoder::build_blocks()
     {
         assert(code_object_.size() <= std::numeric_limits<uint32_t>::max());
         uint32_t code_size = uint32_t(code_object_.size());
         assert(code_size > 0);
 
-        std::vector<bool> semantic_boundaries(code_size + 1, false);
-        semantic_boundaries[code_size] = true;
         std::vector<bool> leaders(code_size + 1, false);
         std::vector<bool> exception_handler_offsets(code_size, false);
         leaders[0] = true;
@@ -75,7 +88,7 @@ namespace cl
             const BytecodeInfo &info = bytecode_info(opcode);
             uint32_t next_pc_offset = pc_offset + bytecode_length(opcode);
             assert(next_pc_offset <= code_size);
-            semantic_boundaries[pc_offset] = true;
+            instruction_offsets_.push_back(pc_offset);
 
             if(is_jump(info.control_flow))
             {
@@ -92,36 +105,42 @@ namespace cl
             pc_offset = next_pc_offset;
         }
 
+        uint32_t instruction_count =
+            static_cast<uint32_t>(instruction_offsets_.size());
+        instruction_offsets_.push_back(code_size);
+
         for(const ExceptionTableEntry &entry: code_object_.exception_table)
         {
             assert(entry.handler_pc < code_size);
-            assert(semantic_boundaries[entry.handler_pc]);
             leaders[entry.handler_pc] = true;
             exception_handler_offsets[entry.handler_pc] = true;
         }
 
         std::vector<uint32_t> block_starts;
-        for(uint32_t pc_offset = 0; pc_offset < code_size; ++pc_offset)
+        for(uint32_t index = 0; index < instruction_count; ++index)
         {
+            uint32_t pc_offset = instruction_offsets_[index];
             if(leaders[pc_offset])
             {
-                assert(semantic_boundaries[pc_offset]);
-                block_starts.push_back(pc_offset);
+                block_starts.push_back(index);
             }
         }
 
-        std::vector<BytecodeBlockId> block_at_offset(
-            code_size, std::numeric_limits<BytecodeBlockId>::max());
+        assert(block_starts.size() ==
+               static_cast<size_t>(std::ranges::count(leaders, true)));
+
+        std::vector<BytecodeBlockId> block_at_offset(code_size, InvalidBlockId);
         blocks_.reserve(block_starts.size());
         for(size_t idx = 0; idx < block_starts.size(); ++idx)
         {
             uint32_t start = block_starts[idx];
             uint32_t end = idx + 1 < block_starts.size() ? block_starts[idx + 1]
-                                                         : code_size;
+                                                         : instruction_count;
             BytecodeBlockId id = BytecodeBlockId(idx);
-            block_at_offset[start] = id;
+            uint32_t start_pc = instruction_offsets_[start];
+            block_at_offset[start_pc] = id;
             blocks_.push_back(BytecodeBlock(this, id, start, end));
-            if(exception_handler_offsets[start])
+            if(exception_handler_offsets[start_pc])
             {
                 exception_handler_block_ids_.push_back(id);
             }
@@ -129,27 +148,18 @@ namespace cl
 
         for(BytecodeBlock &block: blocks_)
         {
-            uint32_t last_pc_offset = block.start_pc_offset_;
-            uint32_t pc_offset = block.start_pc_offset_;
-            for(; pc_offset < block.end_pc_offset_;)
-            {
-                Bytecode opcode = Bytecode(code_object_.code[pc_offset]);
-                last_pc_offset = pc_offset;
-                pc_offset += bytecode_length(opcode);
-            }
-            assert(pc_offset == block.end_pc_offset_);
-
+            uint32_t last_pc_offset =
+                instruction_offsets_[block.end_instruction_ - 1];
             Bytecode opcode = Bytecode(code_object_.code[last_pc_offset]);
             const BytecodeInfo &info = bytecode_info(opcode);
             if(info.control_flow == BytecodeControlFlow::Sequential ||
                info.control_flow == BytecodeControlFlow::ConditionalJump)
             {
-                if(block.end_pc_offset_ < code_size)
+                if(block.end_pc_offset() < code_size)
                 {
                     BytecodeBlockId successor =
-                        block_at_offset[block.end_pc_offset_];
-                    assert(successor !=
-                           std::numeric_limits<BytecodeBlockId>::max());
+                        block_at_offset[block.end_pc_offset()];
+                    assert(successor != InvalidBlockId);
                     block.successors_.push_back(successor);
                 }
             }
@@ -158,8 +168,7 @@ namespace cl
                 uint32_t target =
                     jump_target_offset(code_object_, last_pc_offset, info);
                 BytecodeBlockId successor = block_at_offset[target];
-                assert(successor !=
-                       std::numeric_limits<BytecodeBlockId>::max());
+                assert(successor != InvalidBlockId);
                 block.successors_.push_back(successor);
             }
         }
@@ -173,6 +182,51 @@ namespace cl
         }
         discard_unreachable_blocks();
         assert(blocks_.front().predecessors_.empty());
+
+        // Pruning can renumber handlers. Use their final IDs for all spans.
+        for(BytecodeBlockId handler: exception_handler_block_ids_)
+            block_at_offset[blocks_[handler].start_pc_offset()] = handler;
+
+        for(const ExceptionTableEntry &entry: code_object_.exception_table)
+        {
+            BytecodeBlockId handler = block_at_offset[entry.handler_pc];
+            assert(handler != InvalidBlockId);
+            uint32_t first = instruction_index_at(entry.start_pc);
+            uint32_t end = instruction_index_at(entry.end_pc);
+            std::vector<BytecodeBlock>::iterator block =
+                std::ranges::upper_bound(blocks_, first, {},
+                                         &BytecodeBlock::end_instruction_);
+            for(; block != blocks_.end() && block->first_instruction_ < end;
+                ++block)
+            {
+                uint32_t start = block->first_instruction_;
+                block->add_protected_span(
+                    std::max(first, start) - start,
+                    std::min(end, block->end_instruction_) - start, handler);
+            }
+        }
+    }
+
+    void BytecodeBlock::add_protected_span(uint32_t first, uint32_t end,
+                                           BytecodeBlockId handler_block_id)
+    {
+        // Earlier table entries win. Fill only the gaps between their spans.
+        std::vector<ProtectedSpan>::iterator span = std::ranges::upper_bound(
+            protected_spans_, first, {}, &ProtectedSpan::end_instruction);
+        while(first < end && span != protected_spans_.end() &&
+              span->first_instruction < end)
+        {
+            if(first < span->first_instruction)
+            {
+                span = protected_spans_.insert(
+                    span, {first, span->first_instruction, handler_block_id});
+                ++span;
+            }
+            first = span->end_instruction;
+            ++span;
+        }
+        if(first < end)
+            protected_spans_.insert(span, {first, end, handler_block_id});
     }
 
     void BytecodeDecoder::discard_unreachable_blocks()
@@ -200,8 +254,6 @@ namespace cl
             return;
         }
 
-        constexpr BytecodeBlockId InvalidBlockId =
-            std::numeric_limits<BytecodeBlockId>::max();
         std::vector<BytecodeBlockId> new_id(blocks_.size(), InvalidBlockId);
         std::vector<BytecodeBlock> reachable_blocks;
         reachable_blocks.reserve(blocks_.size());
@@ -216,7 +268,7 @@ namespace cl
             new_id[index] = id;
             const BytecodeBlock &block = blocks_[index];
             reachable_blocks.push_back(BytecodeBlock(
-                this, id, block.start_pc_offset_, block.end_pc_offset_));
+                this, id, block.first_instruction_, block.end_instruction_));
         }
 
         for(size_t index = 0; index < blocks_.size(); ++index)

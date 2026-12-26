@@ -268,6 +268,68 @@ TEST(Codegen, class_keyword_arguments_are_compile_error)
         L"SyntaxError", L"class keyword arguments are not implemented yet");
 }
 
+TEST(Codegen, temporary_register_indexing_excludes_alignment_padding)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), nullptr,
+        context.vm().get_or_create_interned_string_value(L"<registers>"));
+    CodeObjectBuilder::TemporaryReg pair(builder, 2,
+                                         RegisterAlignment::MethodCallFrame);
+    // The receiver must be aligned, so fp[-1] is padding.
+    EXPECT_EQ(-2, builder.frame_offset_for_register(pair[0]));
+    EXPECT_EQ(-3, builder.frame_offset_for_register(pair[1]));
+#ifndef NDEBUG
+    EXPECT_DEATH((void)pair[2], "index < n_regs");
+#endif
+}
+
+TEST(Codegen, register_operands_round_trip_at_signed_byte_limits)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    Scope *scope = context.vm().make_immortal_internal_raw<Scope>(
+        context.thread(), nullptr);
+    CodeObjectBuilder builder(
+        &context.vm(), nullptr, context.vm().global_builtins_module(), scope,
+        context.vm().get_or_create_interned_string_value(L"<registers>"));
+    builder.configure_positional_function(123);  // Padded to 124.
+    uint32_t pc;
+    {
+        CodeObjectBuilder::TemporaryReg t(builder, 128);
+        pc = builder.emit_mov(0, t[127], 0).value();
+        builder.emit_return(0).value();
+    }
+    CodeObject *code = builder.finalize().value();
+    BytecodeInstruction mov = decode_instruction(*code, pc);
+    ASSERT_EQ(1u, mov.sources().size());
+    ASSERT_EQ(1u, mov.destinations().size());
+    EXPECT_EQ(127, mov.sources()[0].frame_offset);
+    EXPECT_EQ(-128, mov.destinations()[0].frame_offset);
+}
+
+TEST(Codegen, register_operand_overflow_propagates_from_nested_function)
+{
+    std::wstring source = L"def f():\n";
+    for(int32_t idx = 0; idx < 129; ++idx)
+        source += L"    local" + std::to_wstring(idx) + L" = 1\n";
+    test::VmTestContext context;
+    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
+                                      L"Register operand out of range");
+}
+
+TEST(Codegen, parameter_operand_overflow_throws)
+{
+    std::wstring source = L"def f(p0";
+    for(int32_t idx = 1; idx < 125; ++idx)
+        source += L", p" + std::to_wstring(idx);
+    source += L"):\n    return p1\n";
+    test::VmTestContext context;
+    test::expect_compile_python_error(context, source.c_str(), L"SystemError",
+                                      L"Register operand out of range");
+}
+
 TEST(Codegen, bytecode_constant_index_overflow_throws)
 {
     std::wstring source;
@@ -2471,15 +2533,15 @@ TEST(Codegen,
             continue;
         found = true;
         ASSERT_EQ(4u, instruction.operands().size());
-        uint32_t callable = instruction.operands()[0].value;
-        uint32_t containers = instruction.operands()[1].value;
-        uint32_t outgoing = instruction.operands()[2].value;
+        RegisterIndex callable = instruction.operands()[0].value;
+        RegisterIndex containers = instruction.operands()[1].value;
+        RegisterIndex outgoing = instruction.operands()[2].value;
         EXPECT_LT(callable, outgoing);
         EXPECT_LT(containers + 1, outgoing);
         ASSERT_EQ(3u, instruction.sources().size());
-        EXPECT_EQ(code->encode_reg(containers),
+        EXPECT_EQ(code->frame_offset_for_register(containers),
                   instruction.sources()[1].frame_offset);
-        EXPECT_EQ(code->encode_reg(containers + 1),
+        EXPECT_EQ(code->frame_offset_for_register(containers + 1),
                   instruction.sources()[2].frame_offset);
         EXPECT_EQ(instruction.sources()[1].frame_offset - 1,
                   instruction.sources()[2].frame_offset);
@@ -2667,7 +2729,7 @@ TEST(Codegen, loop_mixed_storage_is_cleared_only_in_the_prologue)
             module->constant_table[0].value().get_ptr<CodeObject>();
         auto enter = decode_instruction(*function, 0);
         ASSERT_EQ(Bytecode::Enter, enter.encoded_opcode());
-        EXPECT_EQ(0u, enter.operands()[0].value & 1);
+        EXPECT_EQ(0, enter.operands()[0].value & 1);
         EXPECT_GE(enter.operands()[0].value, test_case.minimum_locals);
     }
 }
@@ -2792,7 +2854,7 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
 {
     test::VmTestContext context;
     CodeObject *code = context.compile_file(L"obj.method(*source, **keys)");
-    std::optional<uint32_t> pair;
+    std::optional<RegisterIndex> pair;
     bool found_call = false;
     BytecodeDecoder decoder(*code);
     for(const auto &block: decoder.blocks())
@@ -2816,14 +2878,14 @@ TEST(Codegen, expanded_methods_use_saved_pair_with_adjacent_transport)
             EXPECT_EQ(*pair, instruction.operands()[0].value);
             EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache,
                       instruction.operands()[3].kind);
-            uint32_t containers = instruction.operands()[1].value;
-            uint32_t outgoing = instruction.operands()[2].value;
+            RegisterIndex containers = instruction.operands()[1].value;
+            RegisterIndex outgoing = instruction.operands()[2].value;
             EXPECT_LT(*pair + 1, containers);
             EXPECT_LT(containers + 1, outgoing);
             ASSERT_EQ(4u, instruction.sources().size());
-            EXPECT_EQ(code->encode_reg(containers),
+            EXPECT_EQ(code->frame_offset_for_register(containers),
                       instruction.sources()[2].frame_offset);
-            EXPECT_EQ(code->encode_reg(containers + 1),
+            EXPECT_EQ(code->frame_offset_for_register(containers + 1),
                       instruction.sources()[3].frame_offset);
             EXPECT_NE(nullptr, instruction.expanded_call_cache());
         }

@@ -39,6 +39,7 @@ target_sources(test_clovervm PRIVATE
 	test_line_tab.cpp
 	test_separator_search.cpp
 	test_bigint.cpp
+	test_bit_set_vector.cpp
 	test_bytecode.cpp
 	test_codegen.cpp
 	test_exception_handling.cpp
@@ -95,6 +96,7 @@ target_sources(test_clovervm PRIVATE
 	test_transition_program_emitter.cpp
 	test_transition_executor.cpp
 	test_jit_bytecode_state.cpp
+	test_jit_bytecode_temporary_liveness.cpp
 	test_jit_block_fixed_point.cpp
 	test_jit_block_order.cpp
 	test_jit_block_parameter_join.cpp

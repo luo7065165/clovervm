@@ -32,9 +32,10 @@ namespace cl::jit
               n_parameters_(code_object.function_signature.n_parameters),
               n_locals_(code_object.n_locals),
               n_temporaries_(code_object.n_temporaries),
-              highest_frame_offset_(n_parameters_ == 0
-                                        ? FrameHeaderReturnPcOffset
-                                        : int32_t(code_object.encode_reg(0))),
+              highest_frame_offset_(
+                  n_parameters_ == 0
+                      ? FrameHeaderReturnPcOffset
+                      : code_object.frame_offset_for_register(0)),
               lowest_frame_offset_(-int32_t(n_locals_ + n_temporaries_))
         {
         }

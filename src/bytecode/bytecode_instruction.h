@@ -25,9 +25,7 @@ namespace cl
         BytecodeOperandKind kind;
         // Signed operand kinds retain their encoded value, sign-extended to
         // int32_t. Resolved control-flow targets are exposed separately.
-        uint32_t value;
-
-        int32_t signed_value() const { return int32_t(value); }
+        int32_t value;
     };
 
     enum class BytecodeValueLocationKind : uint8_t

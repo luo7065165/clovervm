@@ -142,6 +142,9 @@ namespace cl::jit
                           ? make_entry_state(block)
                           : make_block_entry_state(block);
 
+        liveness_.prepare_block(bytecode_block);
+        instruction_index_ = 0;
+        snapshot_uninitialized_.reset();
         for(const BytecodeInstruction &instruction:
             bytecode_block.instructions())
         {
@@ -162,6 +165,7 @@ namespace cl::jit
                     fatal("invalid decoded JIT bytecode control flow");
             }
 
+            ++instruction_index_;
             if(!block->instructions().empty() &&
                block->instruction_at(block->instructions().size() - 1)
                    .is_block_terminator())
@@ -200,8 +204,9 @@ namespace cl::jit
             case Bytecode::LdaConstant:
                 {
                     assert(instruction.operands().size() == 1);
-                    uint32_t index = instruction.operands()[0].value;
-                    assert(index < code_object_.constant_table.size());
+                    int32_t index = instruction.operands()[0].value;
+                    assert(index >= 0 &&
+                           size_t(index) < code_object_.constant_table.size());
                     outputs.push_back(emit_constant(
                         block, code_object_.constant_table[index].value()));
                     break;
@@ -211,8 +216,8 @@ namespace cl::jit
                 assert(instruction.operands().back().kind ==
                        BytecodeOperandKind::Smi8);
                 outputs.push_back(emit_constant(
-                    block, Value::from_smi(
-                               instruction.operands().back().signed_value())));
+                    block,
+                    Value::from_smi(instruction.operands().back().value)));
                 break;
             case Bytecode::LdaTrue:
                 outputs.push_back(emit_constant(block, Value::True()));
@@ -688,8 +693,7 @@ namespace cl::jit
             if(has_immediate_rhs)
             {
                 return tagged(emit_constant(
-                    block,
-                    Value::from_smi(instruction.operands()[0].signed_value())));
+                    block, Value::from_smi(instruction.operands()[0].value)));
             }
             return TaggedValueRef(emit_inline_tag_guard(
                 block, state_tracker_.value_at(state, instruction.sources()[1]),
@@ -732,8 +736,7 @@ namespace cl::jit
             if(has_immediate_rhs)
             {
                 return tagged(emit_constant(
-                    block,
-                    Value::from_smi(instruction.operands()[0].signed_value())));
+                    block, Value::from_smi(instruction.operands()[0].value)));
             }
             return TaggedValueRef(emit_inline_tag_guard(
                 block, state_tracker_.value_at(state, instruction.sources()[1]),
@@ -878,17 +881,27 @@ namespace cl::jit
     SnapshotRef CoreBytecodeTranslator::emit_snapshot(
         Block *block, BytecodePCOffset resume_pc_offset, const State &state)
     {
-        std::vector<ProgramValueRef> captured = capture_snapshot_values(state);
+        std::span<const ProgramValueRef> values = state_tracker_.values(state);
+        std::vector<ProgramValueRef> captured(values.begin(), values.end());
+        uint32_t count = state_tracker_.n_temporaries();
+        size_t first_temporary = captured.size() - count;
+        for(uint32_t i = 0; i < count; ++i)
+        {
+            if(liveness_.live_before(instruction_index_, i))
+                continue;
+
+            // A block argument use would prevent side-exit sinking. Keep this
+            // definition separate from the translation state's Uninitialized.
+            if(!snapshot_uninitialized_)
+                snapshot_uninitialized_.emplace(
+                    builder_.emplace_instruction<UninitializedInstruction>(
+                        block));
+            captured[first_temporary + i] = *snapshot_uninitialized_;
+        }
+
         return SnapshotRef(builder_.emplace_instruction<SnapshotInstruction>(
             block, std::span<const ProgramValueRef>(captured),
             resume_pc_offset));
-    }
-
-    std::vector<ProgramValueRef>
-    CoreBytecodeTranslator::capture_snapshot_values(const State &state) const
-    {
-        std::span<const ProgramValueRef> values = state_tracker_.values(state);
-        return {values.begin(), values.end()};
     }
 
     ProgramValueRef CoreBytecodeTranslator::emit_constant(Block *block,

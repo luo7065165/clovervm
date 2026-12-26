@@ -27,7 +27,7 @@ namespace cl
             return nullptr;
 
         const auto &caches = inline_cache_tables_->*table;
-        assert(operand->value < caches.size());
+        assert(operand->value >= 0 && size_t(operand->value) < caches.size());
         return &caches[operand->value];
     }
 
@@ -93,10 +93,11 @@ namespace cl
     }
 
     static BytecodeValueLocation
-    register_location(const CodeObject &code_object, uint32_t register_index)
+    register_location(const CodeObject &code_object,
+                      RegisterIndex register_index)
     {
         return BytecodeValueLocation::stack_slot(
-            code_object.encode_reg(register_index));
+            code_object.frame_offset_for_register(register_index));
     }
 
     class BytecodeInstruction::EffectsBuilder
@@ -108,7 +109,7 @@ namespace cl
         {
         }
 
-        uint32_t operand(size_t idx) const
+        int32_t operand(size_t idx) const
         {
             assert(idx < instruction.operands_.size());
             return instruction.operands_[idx].value;
@@ -147,33 +148,35 @@ namespace cl
             // Padding and continuation storage have no logical registers.
             assert(count == code_object.get_interpreter_below_fp_slots());
             add_registers(instruction.destinations_,
-                          code_object.get_padded_n_parameters() +
+                          int32_t(code_object.get_padded_n_parameters()) +
                               FrameHeaderSize,
                           code_object.n_locals + code_object.n_temporaries);
         }
 
         void source_locals(uint32_t count)
         {
-            uint32_t first_local =
-                code_object.get_padded_n_parameters() + FrameHeaderSize;
+            RegisterIndex first_local =
+                int32_t(code_object.get_padded_n_parameters()) +
+                FrameHeaderSize;
             add_registers(instruction.sources_, first_local, count);
         }
 
         void destination_locals(uint32_t count)
         {
-            add_registers(
-                instruction.destinations_,
-                code_object.get_padded_n_parameters() + FrameHeaderSize, count);
+            add_registers(instruction.destinations_,
+                          int32_t(code_object.get_padded_n_parameters()) +
+                              FrameHeaderSize,
+                          count);
         }
 
     private:
         void add_registers(std::vector<BytecodeValueLocation> &locations,
-                           uint32_t first_register, uint32_t count)
+                           RegisterIndex first_register, uint32_t count)
         {
             for(uint32_t offset = 0; offset < count; ++offset)
             {
-                locations.push_back(
-                    register_location(code_object, first_register + offset));
+                locations.push_back(register_location(
+                    code_object, first_register + int32_t(offset)));
             }
         }
 
@@ -814,16 +817,15 @@ namespace cl
         {
             BytecodeOperandKind kind = format.operands[idx];
             uint32_t operand_offset = pc_offset + format.operand_offset(idx);
-            uint32_t value;
+            int32_t value;
             if(kind == BytecodeOperandKind::Register)
             {
-                value = code_object.decode_reg(
+                value = code_object.register_for_frame_offset(
                     int8_t(code_object.code[operand_offset]));
             }
             else if(kind == BytecodeOperandKind::Smi8)
             {
-                value =
-                    uint32_t(int32_t(int8_t(code_object.code[operand_offset])));
+                value = int8_t(code_object.code[operand_offset]);
             }
             else if(kind == BytecodeOperandKind::SlotCountU16)
             {
@@ -832,12 +834,10 @@ namespace cl
             }
             else if(kind == BytecodeOperandKind::RelativeJumpI16)
             {
-                int32_t relative_offset =
-                    read_int16_le(&code_object.code[operand_offset]);
-                value = uint32_t(relative_offset);
+                value = read_int16_le(&code_object.code[operand_offset]);
                 assert(!instruction.jump_target_pc_offset_.has_value());
                 instruction.jump_target_pc_offset_ =
-                    uint32_t(int32_t(operand_offset + 2) + relative_offset);
+                    uint32_t(int32_t(operand_offset + 2) + value);
             }
             else
             {
@@ -850,22 +850,22 @@ namespace cl
         if(instruction.encoded_opcode_ >= Bytecode::Ldar0 &&
            instruction.encoded_opcode_ <= Bytecode::Ldar15)
         {
-            uint32_t fast_index = uint32_t(instruction.encoded_opcode_) -
-                                  uint32_t(Bytecode::Ldar0);
+            int32_t fast_index =
+                int32_t(instruction.encoded_opcode_) - int32_t(Bytecode::Ldar0);
             instruction.semantic_opcode_ = Bytecode::Ldar;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 code_object.decode_reg(-int8_t(fast_index) - 1)});
+                 code_object.register_for_frame_offset(-fast_index - 1)});
         }
         else if(instruction.encoded_opcode_ >= Bytecode::Star0 &&
                 instruction.encoded_opcode_ <= Bytecode::Star15)
         {
-            uint32_t fast_index = uint32_t(instruction.encoded_opcode_) -
-                                  uint32_t(Bytecode::Star0);
+            int32_t fast_index =
+                int32_t(instruction.encoded_opcode_) - int32_t(Bytecode::Star0);
             instruction.semantic_opcode_ = Bytecode::Star;
             instruction.operands_.push_back(
                 {BytecodeOperandKind::Register,
-                 code_object.decode_reg(-int8_t(fast_index) - 1)});
+                 code_object.register_for_frame_offset(-fast_index - 1)});
         }
 
         if(info.compound_role == BytecodeCompoundRole::MethodLoad)

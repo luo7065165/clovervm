@@ -173,17 +173,17 @@ template <> struct fmt::formatter<cl::CodeObject>
 
     template <typename Out>
     void print_reg(Out &out, const cl::CodeObject &code_obj,
-                   int8_t encoded_reg) const
+                   int32_t frame_offset) const
     {
-        if(encoded_reg >= 0)
+        if(frame_offset >= 0)
         {
-            uint32_t reg = code_obj.get_padded_n_parameters() - 1 +
-                           cl::FrameHeaderSize - encoded_reg;
+            cl::RegisterIndex reg =
+                code_obj.register_for_frame_offset(frame_offset);
             fmt::format_to(out, "p{}", reg);
         }
-        else if(encoded_reg < 0)
+        else if(frame_offset < 0)
         {
-            uint32_t frame_slot = -encoded_reg - 1;
+            int32_t frame_slot = -frame_offset - 1;
             fmt::format_to(out, "r{}", frame_slot);
         }
     }
@@ -192,12 +192,12 @@ template <> struct fmt::formatter<cl::CodeObject>
     void disassemble_reg(const cl::CodeObject &code_obj, Out &out,
                          uint32_t pc) const
     {
-        print_reg(out, code_obj, code_obj.code[pc]);
+        print_reg(out, code_obj, int8_t(code_obj.code[pc]));
     }
 
     template <typename Out>
     void print_reg_span(Out &out, const cl::CodeObject &code_obj,
-                        int8_t first_reg, uint32_t n_regs) const
+                        int32_t first_reg, uint32_t n_regs) const
     {
         fmt::format_to(out, "{{");
         print_reg(out, code_obj, first_reg);
@@ -208,8 +208,7 @@ template <> struct fmt::formatter<cl::CodeObject>
         else
         {
             fmt::format_to(out, "..");
-            print_reg(out, code_obj,
-                      static_cast<int8_t>(first_reg - n_regs + 1));
+            print_reg(out, code_obj, first_reg - int32_t(n_regs) + 1);
         }
         fmt::format_to(out, "}}");
     }
@@ -761,7 +760,7 @@ template <> struct fmt::formatter<cl::CodeObject>
             case cl::Bytecode::CallMethodPositional:
                 {
                     fmt::format_to(out, " ");
-                    int8_t pair_reg = code_obj.code[pc++];
+                    int32_t pair_reg = int8_t(code_obj.code[pc++]);
                     uint8_t n_args = code_obj.code[pc++];
                     print_reg_span(out, code_obj, pair_reg,
                                    uint32_t(n_args) + 2);
@@ -773,8 +772,8 @@ template <> struct fmt::formatter<cl::CodeObject>
             case cl::Bytecode::CallPositional:
                 {
                     fmt::format_to(out, " ");
-                    int8_t callable_reg = code_obj.code[pc++];
-                    int8_t first_arg_reg = code_obj.code[pc++];
+                    int32_t callable_reg = int8_t(code_obj.code[pc++]);
+                    int32_t first_arg_reg = int8_t(code_obj.code[pc++]);
                     uint8_t n_args = code_obj.code[pc++];
                     uint32_t cache_idx_offset = pc++;
                     print_reg(out, code_obj, callable_reg);
@@ -790,12 +789,13 @@ template <> struct fmt::formatter<cl::CodeObject>
             case cl::Bytecode::CallMethodKeyword:
                 {
                     fmt::format_to(out, " ");
-                    int8_t callable_reg = code_obj.code[pc++];
+                    int32_t callable_reg = int8_t(code_obj.code[pc++]);
                     bool method_call = bc == cl::Bytecode::CallMethodKeyword;
-                    int8_t first_arg_reg =
-                        method_call ? callable_reg : code_obj.code[pc++];
+                    int32_t first_arg_reg = method_call
+                                                ? callable_reg
+                                                : int8_t(code_obj.code[pc++]);
                     uint8_t n_pos_args = code_obj.code[pc++];
-                    int8_t first_kw_value_reg = code_obj.code[pc++];
+                    int32_t first_kw_value_reg = int8_t(code_obj.code[pc++]);
                     uint8_t n_kw_args = code_obj.code[pc++];
                     uint32_t keyword_names_idx = pc++;
                     uint32_t cache_idx_offset = pc++;
@@ -899,7 +899,8 @@ template <> struct fmt::formatter<cl::CodeObject>
             case cl::Bytecode::CreateDict:
                 {
                     fmt::format_to(out, " ");
-                    int8_t first_reg = static_cast<int8_t>(code_obj.code[pc++]);
+                    int32_t first_reg =
+                        static_cast<int8_t>(code_obj.code[pc++]);
                     uint8_t n_entries = code_obj.code[pc++];
                     print_reg_span(out, code_obj, first_reg,
                                    static_cast<uint8_t>(n_entries * 2));

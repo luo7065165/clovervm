@@ -1293,6 +1293,17 @@ TEST(Interpreter, lexical_captures_across_class_bodies_are_rejected)
                         L"closures across class bodies are not supported");
 }
 
+TEST(Interpreter, lexical_capture_can_use_last_encodable_temporary)
+{
+    // 126 locals and the nested function leave fp[-128] for its closure tuple.
+    std::wstring source = L"def outer():\n";
+    for(int index = 0; index < 126; ++index)
+        source += L"    v" + std::to_wstring(index) + L" = 1\n";
+    source += L"    def read(): return v125\n    return read\nouter()()\n";
+    test::VmTestContext context;
+    EXPECT_EQ(Value::from_smi(1), context.run_file(source.c_str()));
+}
+
 TEST(Interpreter, lexical_captures_respect_bytecode_register_range)
 {
     std::wstring source = L"def outer():\n";
@@ -1301,8 +1312,8 @@ TEST(Interpreter, lexical_captures_respect_bytecode_register_range)
         source += L"    v" + std::to_wstring(index) + L" = 1\n";
     }
     source += L"    def read(): return v129\n    return read\n";
-    expect_python_error(source.c_str(), L"SyntaxError",
-                        L"closure frame exceeds bytecode register range");
+    expect_python_error(source.c_str(), L"SystemError",
+                        L"Register operand out of range");
 }
 
 TEST(Interpreter, copy_free_vars_is_emitted_only_for_incoming_captures)
@@ -7120,7 +7131,7 @@ def invoke(obj):
     EXPECT_EQ(shape.get(), cache.guard.identity);
     ASSERT_NE(nullptr, cache.guard.validity_cell);
     EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
-    const int8_t *destinations = cache.keyword_dest_regs.get();
+    const int32_t *destinations = cache.keyword_dest_regs.get();
     ASSERT_NE(nullptr, destinations);
 
     EXPECT_EQ(Value::from_smi(23), context.thread()->call_clovervm_function(
@@ -10666,9 +10677,9 @@ static Value run_exhausted_for_iter(test::VmTestContext &test_context,
         uint8_t iterator_idx = uint8_t(
             builder.allocate_constant(Value::from_oop(iterator)).value());
         builder.emit_lda_constant(0, iterator_idx).value();
-        builder.emit_star(0, iterator_reg).value();
+        builder.emit_star(0, iterator_reg[0]).value();
         builder.emit_lda_smi(0, 42).value();
-        builder.emit_for_iter(0, iterator_reg, exhausted_target).value();
+        builder.emit_for_iter(0, iterator_reg[0], exhausted_target).value();
     }
     else
     {
@@ -10677,16 +10688,16 @@ static Value run_exhausted_for_iter(test::VmTestContext &test_context,
         uint32_t n_range_regs = opcode == Bytecode::ForIterRange1 ? 2u : 3u;
         CodeObjectBuilder::TemporaryReg range_regs(builder, n_range_regs);
         builder.emit_lda_smi(0, 0).value();
-        builder.emit_star(0, range_regs).value();
+        builder.emit_star(0, range_regs[0]).value();
         builder.emit_lda_smi(0, 0).value();
-        builder.emit_star(0, range_regs + 1).value();
+        builder.emit_star(0, range_regs[1]).value();
         if(opcode == Bytecode::ForIterRangeStep)
         {
             builder.emit_lda_smi(0, 1).value();
-            builder.emit_star(0, range_regs + 2).value();
+            builder.emit_star(0, range_regs[2]).value();
         }
         builder.emit_lda_smi(0, 42).value();
-        builder.emit_for_iter_range(0, opcode, range_regs, exhausted_target)
+        builder.emit_for_iter_range(0, opcode, range_regs[0], exhausted_target)
             .value();
     }
 
@@ -10791,9 +10802,9 @@ TEST(Interpreter, for_iter_exhausts_when_step_overshoots_smi_range)
             uint8_t constant = static_cast<uint8_t>(
                 builder.allocate_constant(Value::from_oop(iterator)).value());
             builder.emit_lda_constant(0, constant).value();
-            builder.emit_star(0, reg).value();
-            builder.emit_for_iter(0, reg, premature).value();
-            builder.emit_for_iter(0, reg, exhausted).value();
+            builder.emit_star(0, reg[0]).value();
+            builder.emit_for_iter(0, reg[0], premature).value();
+            builder.emit_for_iter(0, reg[0], exhausted).value();
         }
         exhausted.resolve().value();
         builder.emit_return(0).value();
@@ -12382,7 +12393,7 @@ struct MethodLoadTestCode
 {
     CodeObject *code;
     uint32_t load_pc;
-    uint32_t pair_reg;
+    RegisterIndex pair_reg;
 };
 
 static MethodLoadTestCode
@@ -12397,33 +12408,33 @@ make_method_load_test_code(test::VmTestContext &context,
         name);
     builder.configure_positional_function(2);
     uint32_t load_pc;
-    uint32_t pair_reg;
+    RegisterIndex pair_reg;
     {
         CodeObjectBuilder::TemporaryReg pair(builder, 2);
-        pair_reg = pair;
+        pair_reg = pair[0];
         uint8_t attr =
             builder
                 .allocate_constant(interned_string(context.thread(), attribute))
                 .value();
-        builder.emit_mov(0, pair + 1, 0).value();
+        builder.emit_mov(0, pair[1], 0).value();
 
         JumpTarget handler(&builder);
         ExceptionTableRangeBuilder protected_load(&builder, handler);
-        load_pc = builder.emit_load_method(0, pair + 1, attr, pair).value();
+        load_pc = builder.emit_load_method(0, pair[1], attr, pair[0]).value();
         protected_load.close();
 
         JumpTarget return_receiver(&builder);
         builder.emit_ldar(0, 1).value();
         builder.emit_jump_if_true(0, return_receiver).value();
-        builder.emit_ldar(0, pair).value();
+        builder.emit_ldar(0, pair[0]).value();
         builder.emit_return(0).value();
         return_receiver.resolve().value();
-        builder.emit_ldar(0, pair + 1).value();
+        builder.emit_ldar(0, pair[1]).value();
         builder.emit_return(0).value();
 
         handler.resolve().value();
-        builder.emit_drain_active_exception_into(0, pair).value();
-        builder.emit_ldar(0, pair).value();
+        builder.emit_drain_active_exception_into(0, pair[0]).value();
+        builder.emit_ldar(0, pair[0]).value();
         builder.emit_return(0).value();
     }
     return {builder.finalize().value(), load_pc, pair_reg};
@@ -12441,7 +12452,7 @@ TEST(Interpreter, load_method_pair_decodes_as_one_instruction)
     ASSERT_EQ(4u, load.operands().size());
     EXPECT_EQ(test.pair_reg + 1, load.operands()[0].value);
     EXPECT_EQ(test.pair_reg, load.operands()[3].value);
-    int32_t pair_offset = test.code->encode_reg(test.pair_reg);
+    int32_t pair_offset = test.code->frame_offset_for_register(test.pair_reg);
     ASSERT_EQ(1u, load.sources().size());
     EXPECT_EQ(pair_offset - 1, load.sources()[0].frame_offset);
     ASSERT_EQ(3u, load.destinations().size());
@@ -12792,8 +12803,8 @@ struct MethodCallTestCode
 {
     CodeObject *code;
     uint32_t call_pc;
-    uint32_t pair_reg;
-    uint32_t keyword_reg;
+    RegisterIndex pair_reg;
+    RegisterIndex keyword_reg;
 };
 
 static MethodCallTestCode
@@ -12810,31 +12821,31 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
     builder.configure_positional_function(attribute.has_value() ? 1 : 2);
 
     uint32_t call_pc;
-    uint32_t pair_reg;
-    uint32_t keyword_reg;
+    RegisterIndex pair_reg;
+    RegisterIndex keyword_reg;
     {
         // The slot preceding the pair aligns S+1 and can hold the keyword.
         CodeObjectBuilder::TemporaryReg keyword(builder, 1,
                                                 RegisterAlignment::CallFrame);
         CodeObjectBuilder::TemporaryReg pair(builder, uint32_t(n_pos_args) + 2);
-        keyword_reg = keyword;
-        pair_reg = pair;
+        keyword_reg = keyword[0];
+        pair_reg = pair[0];
         if(attribute.has_value())
         {
             uint8_t attr =
                 builder.allocate_constant(interned_string(thread, *attribute))
                     .value();
-            builder.emit_load_method(0, 0, attr, pair).value();
+            builder.emit_load_method(0, 0, attr, pair[0]).value();
         }
         else
         {
-            builder.emit_mov(0, pair, 0).value();
-            builder.emit_mov(0, pair + 1, 1).value();
+            builder.emit_mov(0, pair[0], 0).value();
+            builder.emit_mov(0, pair[1], 1).value();
         }
         for(uint32_t i = 0; i < n_pos_args; ++i)
         {
             builder.emit_lda_smi(0, int8_t(7 + i)).value();
-            builder.emit_star(0, pair + 2 + i).value();
+            builder.emit_star(0, pair[2 + i]).value();
         }
         if(opcode == Bytecode::CallMethodKeyword)
         {
@@ -12845,16 +12856,17 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
             uint8_t names_idx =
                 builder.allocate_constant(names.value().raw_value()).value();
             builder.emit_lda_smi(0, 13).value();
-            builder.emit_star(0, keyword).value();
+            builder.emit_star(0, keyword[0]).value();
             call_pc = builder
-                          .emit_call_method_keyword(0, pair, n_pos_args,
-                                                    keyword, 1, names_idx)
+                          .emit_call_method_keyword(0, pair[0], n_pos_args,
+                                                    keyword[0], 1, names_idx)
                           .value();
         }
         else
         {
-            call_pc = builder.emit_call_method_positional(0, pair, n_pos_args)
-                          .value();
+            call_pc =
+                builder.emit_call_method_positional(0, pair[0], n_pos_args)
+                    .value();
         }
         builder.emit_return(0).value();
     }
@@ -12916,14 +12928,15 @@ class ClassMethod:
         EXPECT_EQ(test.call_pc + (keyword ? 7 : 4),
                   instruction.next_pc_offset());
         ASSERT_EQ(keyword ? 4u : 3u, instruction.sources().size());
-        int32_t pair_offset = test.code->encode_reg(test.pair_reg);
+        int32_t pair_offset =
+            test.code->frame_offset_for_register(test.pair_reg);
         for(int32_t i = 0; i < 3; ++i)
         {
             EXPECT_EQ(pair_offset - i, instruction.sources()[i].frame_offset);
         }
         if(keyword)
         {
-            EXPECT_EQ(test.code->encode_reg(test.keyword_reg),
+            EXPECT_EQ(test.code->frame_offset_for_register(test.keyword_reg),
                       instruction.sources()[3].frame_offset);
         }
         ASSERT_EQ(1u, instruction.destinations().size());
@@ -13692,12 +13705,12 @@ True
                 fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
                       fp + FrameHeaderSize + code->get_padded_n_parameters());
-            int32_t held_reg =
+            RegisterIndex held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
-            Value argument = fp[code->encode_reg(0)];
+            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
+            Value argument = fp[code->frame_offset_for_register(0)];
             ASSERT_TRUE(held.is_collectible_ptr());
             ASSERT_TRUE(argument.is_collectible_ptr());
 
@@ -13818,17 +13831,17 @@ True
             EXPECT_EQ(observation.return_pc, return_pc);
             EXPECT_EQ(observation.probes++ == 0 ? Value::True()
                                                 : Value::False(),
-                      caller_fp[caller->encode_reg(0)]);
+                      caller_fp[caller->frame_offset_for_register(0)]);
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
                       fp + FrameHeaderSize + code->get_padded_n_parameters());
             EXPECT_EQ(record.frame_low(),
                       fp - code->get_interpreter_below_fp_slots());
 
-            int32_t held_reg =
+            RegisterIndex held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->encode_reg(uint32_t(held_reg))];
+            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
             ASSERT_TRUE(held.is_collectible_ptr());
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
@@ -14805,24 +14818,24 @@ TEST(Interpreter, cell_opcodes_box_and_update_slots)
 
         builder.emit_lda_smi(0, 71).value();
         builder.emit_make_cell(0, 0).value();
-        builder.emit_star(0, results).value();
+        builder.emit_star(0, results[0]).value();
         builder.emit_load_cell_checked(0, 0).value();
-        builder.emit_star(0, results + 1).value();
+        builder.emit_star(0, results[1]).value();
 
         builder.emit_make_cell(0, local).value();
-        builder.emit_mov(0, alias, local).value();
+        builder.emit_mov(0, alias[0], local).value();
         builder.emit_lda_smi(0, 42).value();
         builder.emit_store_cell(0, local).value();
-        builder.emit_star(0, results + 2).value();
-        builder.emit_load_cell_checked(0, alias).value();
-        builder.emit_star(0, results + 3).value();
+        builder.emit_star(0, results[2]).value();
+        builder.emit_load_cell_checked(0, alias[0]).value();
+        builder.emit_star(0, results[3]).value();
 
         builder.emit_lda_smi(0, 91).value();
         builder.emit_del_cell(0, local).value();
-        builder.emit_star(0, results + 4).value();
-        builder.emit_ldar(0, alias).value();
-        builder.emit_star(0, results + 5).value();
-        builder.emit_create_tuple(0, results, 6).value();
+        builder.emit_star(0, results[4]).value();
+        builder.emit_ldar(0, alias[0]).value();
+        builder.emit_star(0, results[5]).value();
+        builder.emit_create_tuple(0, results[0], 6).value();
     }
     builder.emit_return(0).value();
     auto code = TValue<CodeObject>::from_oop(builder.finalize().value());
@@ -14950,13 +14963,13 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     builder.emit_copy_free_vars(0).value();
     {
         CodeObjectBuilder::TemporaryReg results(builder, 4);
-        builder.emit_star(0, results + 3).value();
+        builder.emit_star(0, results[3]).value();
         builder.emit_load_cell_checked(0, first_free).value();
-        builder.emit_star(0, results).value();
+        builder.emit_star(0, results[0]).value();
         builder.emit_load_cell_checked(0, second_free).value();
-        builder.emit_star(0, results + 1).value();
-        builder.emit_mov(0, results + 2, 0).value();
-        builder.emit_create_tuple(0, results, 4).value();
+        builder.emit_star(0, results[1]).value();
+        builder.emit_mov(0, results[2], 0).value();
+        builder.emit_create_tuple(0, results[0], 4).value();
     }
     builder.emit_return(0).value();
     CodeObject *code = builder.finalize().value();
@@ -14989,11 +15002,12 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
         {
             CodeObjectBuilder::TemporaryReg closure_reg(factory);
             factory.emit_lda_constant(0, capture).value();
-            factory.emit_star(0, closure_reg).value();
+            factory.emit_star(0, closure_reg[0]).value();
             if(index == 0)
             {
                 factory
-                    .emit_create_function_with_closure(0, target, closure_reg)
+                    .emit_create_function_with_closure(0, target,
+                                                       closure_reg[0])
                     .value();
             }
             else
@@ -15002,10 +15016,10 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
                 uint8_t values =
                     factory.allocate_constant(defaults.raw_value()).value();
                 factory.emit_lda_constant(0, values).value();
-                factory.emit_star(0, defaults_reg).value();
+                factory.emit_star(0, defaults_reg[0]).value();
                 factory
                     .emit_create_function_with_defaults_and_closure(
-                        0, target, defaults_reg, closure_reg)
+                        0, target, defaults_reg[0], closure_reg[0])
                     .value();
             }
         }
@@ -15132,13 +15146,13 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         {
             CodeObjectBuilder::TemporaryReg fields(builder, is_init ? 2 : 3);
             builder.emit_load_cell_checked(0, captured_slot).value();
-            builder.emit_star(0, fields).value();
-            builder.emit_mov(0, fields + 1, 1).value();
+            builder.emit_star(0, fields[0]).value();
+            builder.emit_mov(0, fields[1], 1).value();
             if(!is_init)
             {
-                builder.emit_mov(0, fields + 2, 0).value();
+                builder.emit_mov(0, fields[2], 0).value();
             }
-            builder.emit_create_tuple(0, fields, is_init ? 2 : 3).value();
+            builder.emit_create_tuple(0, fields[0], is_init ? 2 : 3).value();
         }
         if(is_init)
         {

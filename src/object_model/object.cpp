@@ -233,23 +233,23 @@ namespace cl
             // __eq__; the outer inequality walk owns reflected continuation.
             CodeObjectBuilder::TemporaryReg args(code, 2,
                                                  RegisterAlignment::CallFrame);
-            CL_TRY(code.emit_mov(0, args, 0));
-            CL_TRY(code.emit_mov(0, args + 1, 1));
-            CL_TRY(code.emit_call_special_method(0, args, eq_name, 1,
+            CL_TRY(code.emit_mov(0, args[0], 0));
+            CL_TRY(code.emit_mov(0, args[1], 1));
+            CL_TRY(code.emit_call_special_method(0, args[0], eq_name, 1,
                                                  type_error, missing_eq));
         }
         {
             CodeObjectBuilder::TemporaryReg result(code);
-            CL_TRY(code.emit_star(0, result));
+            CL_TRY(code.emit_star(0, result[0]));
             CL_TRY(code.emit_lda_constant(0, not_implemented));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result,
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, result[0],
                                           OperatorBytecodeFormat::Plain));
             JumpTarget invert(&code);
             CL_TRY(code.emit_jump_if_false(0, invert));
-            CL_TRY(code.emit_ldar(0, result));
+            CL_TRY(code.emit_ldar(0, result[0]));
             CL_TRY(code.emit_return(0));
             CL_TRY(invert.resolve());
-            CL_TRY(code.emit_ldar(0, result));
+            CL_TRY(code.emit_ldar(0, result[0]));
             CL_TRY(code.emit_to_bool_not(0));
             CL_TRY(code.emit_return(0));
         }

@@ -28,6 +28,9 @@
 
 namespace cl
 {
+    // Logical bytecode register index. Frame-relative offsets use int32_t.
+    using RegisterIndex = int32_t;
+
     class ThreadState;
     class VirtualMachine;
     namespace jit
@@ -440,11 +443,11 @@ namespace cl
                 return *this;
             }
 
-            std::unique_ptr<int8_t[]> cloned_keyword_dest_regs;
+            std::unique_ptr<int32_t[]> cloned_keyword_dest_regs;
             if(other.keyword_dest_regs != nullptr)
             {
                 cloned_keyword_dest_regs =
-                    std::make_unique<int8_t[]>(other.n_kw_args);
+                    std::make_unique<int32_t[]>(other.n_kw_args);
                 std::copy_n(other.keyword_dest_regs.get(), other.n_kw_args,
                             cloned_keyword_dest_regs.get());
             }
@@ -468,7 +471,7 @@ namespace cl
         CallTargetGuard guard;
         Function *function = nullptr;
         CodeObject *code_object = nullptr;
-        std::unique_ptr<int8_t[]> keyword_dest_regs;
+        std::unique_ptr<int32_t[]> keyword_dest_regs;
         uint16_t default_fill_start_slot = 0;
         uint8_t n_pos_args = UINT8_MAX;
         uint8_t n_kw_args = 0;
@@ -655,20 +658,22 @@ namespace cl
             return jit_tiering_budget-- == 1;
         }
 
-        int8_t encode_reg(uint32_t reg) const
+        int32_t frame_offset_for_register(RegisterIndex reg) const
         {
-            return get_padded_n_parameters() - 1 + FrameHeaderSize - reg;
+            assert(reg >= 0);
+            return int32_t(get_padded_n_parameters()) - 1 + FrameHeaderSize -
+                   reg;
         }
 
-        uint32_t decode_reg(int8_t encoded_reg) const
+        RegisterIndex register_for_frame_offset(int32_t offset) const
         {
-            int32_t reg = int32_t(get_padded_n_parameters()) - 1 +
-                          FrameHeaderSize - encoded_reg;
+            RegisterIndex reg = int32_t(get_padded_n_parameters()) - 1 +
+                                FrameHeaderSize - offset;
             assert(reg >= 0);
             assert(uint32_t(reg) <
                    get_padded_n_parameters() + FrameHeaderSize +
                        get_padded_n_ordinary_below_frame_slots());
-            return uint32_t(reg);
+            return reg;
         }
 
         int32_t highest_parameter_offset() const

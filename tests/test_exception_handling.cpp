@@ -160,8 +160,8 @@ make_drain_active_exception_handler_code(test::VmTestContext &test_context,
     handler.resolve().value();
     {
         CodeObjectBuilder::TemporaryReg saved_exception(builder);
-        builder.emit_drain_active_exception_into(0, saved_exception).value();
-        builder.emit_ldar(0, saved_exception).value();
+        builder.emit_drain_active_exception_into(0, saved_exception[0]).value();
+        builder.emit_ldar(0, saved_exception[0]).value();
     }
     builder.emit_return(0).value();
     return builder.finalize().value();

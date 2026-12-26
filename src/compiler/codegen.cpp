@@ -138,12 +138,13 @@ namespace cl
         for(uint32_t index: analysis.named_bindings_in_slot_order)
         {
             const BindingInfo &binding = analysis.bindings[index];
-            assert(scope.size() <= binding.local_slot_idx);
-            scope.reserve_empty_slots(thread,
-                                      binding.local_slot_idx - scope.size());
-            [[maybe_unused]] int32_t slot = scope.register_slot_index_for_write(
-                thread, TValue<String>::from_value_assumed(binding.name));
-            assert(uint32_t(slot) == binding.local_slot_idx);
+            assert(int32_t(scope.size()) <= binding.local_slot_idx);
+            scope.reserve_empty_slots(thread, uint32_t(binding.local_slot_idx) -
+                                                  scope.size());
+            [[maybe_unused]] RegisterIndex slot =
+                scope.register_slot_index_for_write(
+                    thread, TValue<String>::from_value_assumed(binding.name));
+            assert(slot == binding.local_slot_idx);
         }
         assert(scope.size() <= analysis.n_slots);
         scope.reserve_empty_slots(thread, analysis.n_slots - scope.size());
@@ -197,8 +198,6 @@ namespace cl
     class AstCodegen
     {
     public:
-        using RegisterIndex = int32_t;
-
         AstCodegen(ThreadState *_thread, const AstVector &_av,
                    CodeObjectBuilder *_code_obj,
                    const CompilationScopeAnalysis &_scopes, int32_t _body_idx,
@@ -563,7 +562,7 @@ namespace cl
                 return std::nullopt;
             }
 
-            return RegisterIndex(access.slot_idx);
+            return access.slot_idx;
         }
 
         Expected<ScopedRegister> codegen_node_into_a_register(int32_t node_idx)
@@ -572,14 +571,14 @@ namespace cl
             if(std::optional<int8_t> immediate = smi8_literal(node_idx))
             {
                 TemporaryReg temp(*code_obj);
-                RegisterIndex reg(temp);
+                RegisterIndex reg = temp[0];
                 CL_TRY(code_obj->emit_mov_smi(source_offset, reg, *immediate));
                 return Expected<ScopedRegister>::ok({reg, std::move(temp)});
             }
             if(is_global_reference(node_idx))
             {
                 TemporaryReg temp(*code_obj);
-                RegisterIndex reg(temp);
+                RegisterIndex reg = temp[0];
                 CL_TRY(emit_global_load_to(node_idx, reg));
                 return Expected<ScopedRegister>::ok({reg, std::move(temp)});
             }
@@ -596,16 +595,14 @@ namespace cl
             std::optional<TemporaryReg> temp{std::in_place, *code_obj};
             if(location.is_register())
             {
-                CL_TRY(code_obj->emit_mov(source_offset, RegisterIndex(*temp),
+                CL_TRY(code_obj->emit_mov(source_offset, (*temp)[0],
                                           location.register_index));
             }
             else
             {
-                CL_TRY(
-                    code_obj->emit_star(source_offset, RegisterIndex(*temp)));
+                CL_TRY(code_obj->emit_star(source_offset, (*temp)[0]));
             }
-            return Expected<ScopedRegister>::ok(
-                {RegisterIndex(*temp), std::move(temp)});
+            return Expected<ScopedRegister>::ok({(*temp)[0], std::move(temp)});
         }
 
         Expected<void> codegen_node_into_specific_register(int32_t node_idx,
@@ -689,7 +686,8 @@ namespace cl
         }
 
         Expected<void> codegen_comparison_fragment(int32_t node_idx,
-                                                   int32_t recv, int32_t prod)
+                                                   RegisterIndex recv,
+                                                   RegisterIndex prod)
         {
             AstKind kind = av.kinds[node_idx];
             assert(kind.node_kind ==
@@ -752,21 +750,21 @@ namespace cl
                         .bindings[free_bindings[index].parent_binding_index];
                 assert(source.scope == BindingScope::Cell ||
                        source.scope == BindingScope::Free);
-                CL_TRY(code_obj->emit_mov(source_offset, cells + index,
+                CL_TRY(code_obj->emit_mov(source_offset, cells[index],
                                           source.local_slot_idx));
             }
-            CL_TRY(code_obj->emit_create_tuple(source_offset, cells,
+            CL_TRY(code_obj->emit_create_tuple(source_offset, cells[0],
                                                uint8_t(free_bindings.size())));
-            CL_TRY(code_obj->emit_star(source_offset, cells));
+            CL_TRY(code_obj->emit_star(source_offset, cells[0]));
             if(defaults_reg.has_value())
             {
                 CL_TRY(code_obj->emit_create_function_with_defaults_and_closure(
-                    source_offset, code_idx, *defaults_reg, cells));
+                    source_offset, code_idx, *defaults_reg, cells[0]));
             }
             else
             {
                 CL_TRY(code_obj->emit_create_function_with_closure(
-                    source_offset, code_idx, cells));
+                    source_offset, code_idx, cells[0]));
             }
             return Expected<void>::ok();
         }
@@ -781,7 +779,7 @@ namespace cl
                 for(size_t i = 0; i < decorators.size(); ++i)
                 {
                     CL_TRY(codegen_node_into_specific_register(decorators[i],
-                                                               *regs + i));
+                                                               (*regs)[i]));
                 }
             }
             return Expected<std::optional<TemporaryReg>>::ok(std::move(regs));
@@ -797,9 +795,9 @@ namespace cl
                 size_t i = remaining - 1;
                 uint32_t decorator_offset = av.source_offsets[decorators[i]];
                 TemporaryReg arg(*code_obj, 1, RegisterAlignment::CallFrame);
-                CL_TRY(code_obj->emit_star(decorator_offset, arg));
+                CL_TRY(code_obj->emit_star(decorator_offset, arg[0]));
                 CL_TRY(code_obj->emit_call_positional(decorator_offset,
-                                                      *regs + i, arg, 1));
+                                                      (*regs)[i], arg[0], 1));
             }
             return Expected<void>::ok();
         }
@@ -866,23 +864,22 @@ namespace cl
                     {
                         assert(default_children.size() == 1);
                         CL_TRY(codegen_node_into_specific_register(
-                            default_children[0], default_values + i));
+                            default_children[0], default_values[i]));
                         default_presence_mask |= uint64_t(1) << i;
                         continue;
                     }
                     CL_TRY(
-                        code_obj->emit_star(source_offset, default_values + i));
+                        code_obj->emit_star(source_offset, default_values[i]));
                 }
                 function_code.function_signature.default_presence_mask =
                     default_presence_mask;
                 CL_TRY(code_obj->emit_create_tuple(
-                    source_offset, default_values, default_span_size));
+                    source_offset, default_values[0], default_span_size));
 
                 TemporaryReg default_tuple(*code_obj);
-                CL_TRY(code_obj->emit_star(source_offset, default_tuple));
-                CL_TRY(emit_create_nested_function(
-                    source_offset, constant_idx, child,
-                    RegisterIndex(default_tuple)));
+                CL_TRY(code_obj->emit_star(source_offset, default_tuple[0]));
+                CL_TRY(emit_create_nested_function(source_offset, constant_idx,
+                                                   child, default_tuple[0]));
             }
 
             return Expected<void>::ok();
@@ -940,7 +937,7 @@ namespace cl
                         thread->get_machine()->object_class())));
                 CL_TRY(code_obj->emit_lda_constant(source_offset,
                                                    object_constant_idx));
-                CL_TRY(code_obj->emit_star(source_offset, base_regs));
+                CL_TRY(code_obj->emit_star(source_offset, base_regs[0]));
             }
             else
             {
@@ -955,23 +952,24 @@ namespace cl
                             L"yet");
                     }
                     CL_TRY(codegen_node_into_specific_register(
-                        call_argument_value(bases[i]), base_regs + i));
+                        call_argument_value(bases[i]), base_regs[i]));
                 }
             }
-            CL_TRY(code_obj->emit_create_tuple(
-                source_offset, base_regs, std::max<size_t>(bases.size(), 1)));
+            CL_TRY(
+                code_obj->emit_create_tuple(source_offset, base_regs[0],
+                                            std::max<size_t>(bases.size(), 1)));
             TemporaryReg bases_tuple(*code_obj);
-            CL_TRY(code_obj->emit_star(source_offset, bases_tuple));
+            CL_TRY(code_obj->emit_star(source_offset, bases_tuple[0]));
 
             TemporaryReg call_args(*code_obj, ClassBodyParameterCount,
                                    RegisterAlignment::CallFrame);
             CL_TRY(
                 code_obj->emit_lda_constant(source_offset, name_constant_idx));
-            CL_TRY(code_obj->emit_star(source_offset, call_args));
-            CL_TRY(
-                code_obj->emit_mov(source_offset, call_args + 1, bases_tuple));
+            CL_TRY(code_obj->emit_star(source_offset, call_args[0]));
+            CL_TRY(code_obj->emit_mov(source_offset, call_args[1],
+                                      bases_tuple[0]));
             CL_TRY(code_obj->emit_create_class(source_offset, body_constant_idx,
-                                               call_args));
+                                               call_args[0]));
             return Expected<void>::ok();
         }
 
@@ -1266,15 +1264,15 @@ namespace cl
             TemporaryReg call_args(*code_obj, args.size() - 3,
                                    RegisterAlignment::CallFrame);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), call_args));
+                call_argument_value(args[0]), call_args[0]));
             for(size_t i = 4; i < args.size(); ++i)
             {
                 CL_TRY(codegen_node_into_specific_register(
-                    call_argument_value(args[i]), call_args + i - 3));
+                    call_argument_value(args[i]), call_args[i - 3]));
             }
 
             CL_TRY(code_obj->emit_call_special_method(
-                source_offset, call_args, method_name_idx,
+                source_offset, call_args[0], method_name_idx,
                 uint8_t(args.size() - 4), missing_exception_type_idx,
                 missing_exception_message_idx));
             return Expected<void>::ok();
@@ -1330,12 +1328,12 @@ namespace cl
 
             TemporaryReg operands(*code_obj, 2);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), operands));
+                call_argument_value(args[0]), operands[0]));
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[1]), operands + 1));
+                call_argument_value(args[1]), operands[1]));
             CL_TRY(codegen_node(call_argument_value(args[2])));
             CL_TRY(code_obj->emit_ternary_operator(
-                source_offset, Bytecode::TernaryPow, operands, operands + 1));
+                source_offset, Bytecode::TernaryPow, operands[0], operands[1]));
             return Expected<void>::ok();
         }
 
@@ -1374,9 +1372,9 @@ namespace cl
             }
             TemporaryReg builder(*code_obj);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), builder));
+                call_argument_value(args[0]), builder[0]));
             CL_TRY(codegen_node(call_argument_value(args[1])));
-            CL_TRY(code_obj->emit_list_append(source_offset, builder));
+            CL_TRY(code_obj->emit_list_append(source_offset, builder[0]));
             CL_TRY(code_obj->emit_lda_none(source_offset));
             return Expected<void>::ok();
         }
@@ -1395,7 +1393,7 @@ namespace cl
                     L"exactly 2 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
-            uint32_t callable = regs, destination = regs + 1;
+            RegisterIndex callable = regs[0], destination = regs[1];
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), callable));
             CL_TRY(codegen_node(call_argument_value(args[1])));
@@ -1419,7 +1417,7 @@ namespace cl
                     L"exactly 3 arguments");
             }
             TemporaryReg regs(*code_obj, 2);
-            uint32_t callable = regs, destination = regs + 1;
+            RegisterIndex callable = regs[0], destination = regs[1];
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), callable));
             CL_TRY(codegen_node_into_specific_register(
@@ -1446,7 +1444,8 @@ namespace cl
                 L"keyword name must be a string literal"));
             uint8_t name_idx = CL_TRY(code_obj->allocate_constant(name));
             TemporaryReg regs(*code_obj, 3);
-            uint32_t callable = regs, destination = regs + 1, value = regs + 2;
+            RegisterIndex callable = regs[0], destination = regs[1],
+                          value = regs[2];
             CL_TRY(codegen_node_into_specific_register(
                 call_argument_value(args[0]), callable));
             CL_TRY(codegen_node_into_specific_register(
@@ -1472,9 +1471,9 @@ namespace cl
             }
             TemporaryReg builder(*code_obj);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), builder));
+                call_argument_value(args[0]), builder[0]));
             CL_TRY(codegen_node(call_argument_value(args[1])));
-            CL_TRY(code_obj->emit_list_extend(source_offset, builder));
+            CL_TRY(code_obj->emit_list_extend(source_offset, builder[0]));
             return Expected<void>::ok();
         }
 
@@ -1493,9 +1492,9 @@ namespace cl
             // The opcode overwrites its register, not the Python source local.
             TemporaryReg builder(*code_obj);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), builder));
-            CL_TRY(code_obj->emit_list_to_tuple(source_offset, builder));
-            CL_TRY(code_obj->emit_ldar(source_offset, builder));
+                call_argument_value(args[0]), builder[0]));
+            CL_TRY(code_obj->emit_list_to_tuple(source_offset, builder[0]));
+            CL_TRY(code_obj->emit_ldar(source_offset, builder[0]));
             return Expected<void>::ok();
         }
 
@@ -1513,8 +1512,8 @@ namespace cl
             }
             TemporaryReg source(*code_obj);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), source));
-            CL_TRY(code_obj->emit_to_exact_tuple(source_offset, source));
+                call_argument_value(args[0]), source[0]));
+            CL_TRY(code_obj->emit_to_exact_tuple(source_offset, source[0]));
             return Expected<void>::ok();
         }
 
@@ -1532,8 +1531,8 @@ namespace cl
             }
             TemporaryReg source(*code_obj);
             CL_TRY(codegen_node_into_specific_register(
-                call_argument_value(args[0]), source));
-            CL_TRY(code_obj->emit_to_exact_list(source_offset, source));
+                call_argument_value(args[0]), source[0]));
+            CL_TRY(code_obj->emit_to_exact_list(source_offset, source[0]));
             return Expected<void>::ok();
         }
 
@@ -1624,7 +1623,7 @@ namespace cl
             return false;
         }
 
-        Expected<void> codegen_load_method(int32_t attr, uint32_t pair)
+        Expected<void> codegen_load_method(int32_t attr, RegisterIndex pair)
         {
             uint32_t source_offset = av.source_offsets[attr];
             uint8_t name =
@@ -1645,16 +1644,16 @@ namespace cl
             TemporaryReg callable(*code_obj, method_call ? 2 : 1);
             if(method_call)
             {
-                CL_TRY(codegen_load_method(children[0], callable));
+                CL_TRY(codegen_load_method(children[0], callable[0]));
             }
             else
             {
-                CL_TRY(
-                    codegen_node_into_specific_register(children[0], callable));
+                CL_TRY(codegen_node_into_specific_register(children[0],
+                                                           callable[0]));
             }
             TemporaryReg containers(*code_obj, 2);
-            uint32_t positional = containers;
-            uint32_t keywords = containers + 1;
+            RegisterIndex positional = containers[0];
+            RegisterIndex keywords = containers[1];
             uint32_t positional_count = 0, starred_count = 0;
             for(int32_t arg: args)
             {
@@ -1727,12 +1726,12 @@ namespace cl
                     if(has_keyword_dict)
                     {
                         CL_TRY(code_obj->emit_merge_call_keywords(
-                            av.source_offsets[arg], callable, keywords));
+                            av.source_offsets[arg], callable[0], keywords));
                     }
                     else
                     {
                         CL_TRY(code_obj->emit_build_call_keywords(
-                            av.source_offsets[arg], callable, keywords));
+                            av.source_offsets[arg], callable[0], keywords));
                         has_keyword_dict = true;
                     }
                     ++idx;
@@ -1750,7 +1749,7 @@ namespace cl
                 {
                     CL_TRY(codegen_node_into_specific_register(
                         call_argument_value(keyword_args[value_idx]),
-                        values + value_idx - idx));
+                        values[value_idx - idx]));
                 }
                 if(!has_keyword_dict)
                 {
@@ -1765,8 +1764,8 @@ namespace cl
                     uint8_t name = CL_TRY(code_obj->allocate_constant(
                         av.constants[keyword].value()));
                     CL_TRY(code_obj->emit_add_call_keyword(
-                        av.source_offsets[keyword], callable, keywords, name,
-                        values + value_idx - idx));
+                        av.source_offsets[keyword], callable[0], keywords, name,
+                        values[value_idx - idx]));
                 }
                 idx = run_end;
             }
@@ -1785,12 +1784,12 @@ namespace cl
             if(method_call)
             {
                 CL_TRY(code_obj->emit_call_method_expanded(
-                    source_offset, callable, containers, outgoing));
+                    source_offset, callable[0], containers[0], outgoing[0]));
             }
             else
             {
-                CL_TRY(code_obj->emit_call_expanded(source_offset, callable,
-                                                    containers, outgoing));
+                CL_TRY(code_obj->emit_call_expanded(
+                    source_offset, callable[0], containers[0], outgoing[0]));
             }
             return Expected<void>::ok();
         }
@@ -1824,7 +1823,7 @@ namespace cl
                         *code_obj, std::max<uint32_t>(n_kw_args, 1));
                     TemporaryReg call_args(*code_obj, n_pos_args + 2,
                                            RegisterAlignment::MethodCallFrame);
-                    CL_TRY(codegen_load_method(children[0], call_args));
+                    CL_TRY(codegen_load_method(children[0], call_args[0]));
                     n_pos_args = 0;
                     for(int32_t arg: args)
                     {
@@ -1832,7 +1831,7 @@ namespace cl
                         {
                             CL_TRY(codegen_node_into_specific_register(
                                 call_argument_value(arg),
-                                call_args + 2 + n_pos_args));
+                                call_args[2 + n_pos_args]));
                             ++n_pos_args;
                         }
                         else
@@ -1840,7 +1839,7 @@ namespace cl
                             assert(is_keyword_call_argument(arg));
                             CL_TRY(codegen_node_into_specific_register(
                                 call_argument_value(arg),
-                                keyword_value_regs + kw_arg_idx));
+                                keyword_value_regs[kw_arg_idx]));
                             ++kw_arg_idx;
                         }
                     }
@@ -1862,29 +1861,29 @@ namespace cl
                     uint8_t keyword_names_idx = CL_TRY(
                         code_obj->allocate_constant(keyword_names.raw_value()));
                     CL_TRY(code_obj->emit_call_method_keyword(
-                        source_offset, call_args, uint8_t(n_pos_args),
-                        keyword_value_regs, uint8_t(n_kw_args),
+                        source_offset, call_args[0], uint8_t(n_pos_args),
+                        keyword_value_regs[0], uint8_t(n_kw_args),
                         keyword_names_idx));
                     return Expected<void>::ok();
                 }
 
                 TemporaryReg call_args(*code_obj, args.size() + 2,
                                        RegisterAlignment::MethodCallFrame);
-                CL_TRY(codegen_load_method(children[0], call_args));
+                CL_TRY(codegen_load_method(children[0], call_args[0]));
                 for(size_t i = 0; i < args.size(); ++i)
                 {
                     CL_TRY(codegen_node_into_specific_register(
-                        call_argument_value(args[i]), call_args + 2 + i));
+                        call_argument_value(args[i]), call_args[2 + i]));
                 }
                 CL_TRY(code_obj->emit_call_method_positional(
-                    source_offset, call_args, args.size()));
+                    source_offset, call_args[0], args.size()));
                 return Expected<void>::ok();
             }
 
             // function itself
             TemporaryReg callable_reg(*code_obj);
-            CL_TRY(
-                codegen_node_into_specific_register(children[0], callable_reg));
+            CL_TRY(codegen_node_into_specific_register(children[0],
+                                                       callable_reg[0]));
 
             uint32_t n_kw_args = n_keyword_call_arguments(args);
             if(n_kw_args > 0)
@@ -1903,7 +1902,7 @@ namespace cl
                     if(is_positional_call_argument(arg))
                     {
                         CL_TRY(codegen_node_into_specific_register(
-                            call_argument_value(arg), call_args + n_pos_args));
+                            call_argument_value(arg), call_args[n_pos_args]));
                         ++n_pos_args;
                     }
                     else
@@ -1911,7 +1910,7 @@ namespace cl
                         assert(is_keyword_call_argument(arg));
                         CL_TRY(codegen_node_into_specific_register(
                             call_argument_value(arg),
-                            keyword_value_regs + kw_arg_idx));
+                            keyword_value_regs[kw_arg_idx]));
                         ++kw_arg_idx;
                     }
                 }
@@ -1932,8 +1931,9 @@ namespace cl
                 uint8_t keyword_names_idx = CL_TRY(
                     code_obj->allocate_constant(keyword_names.raw_value()));
                 CL_TRY(code_obj->emit_call_keyword(
-                    source_offset, callable_reg, call_args, uint8_t(n_pos_args),
-                    keyword_value_regs, uint8_t(n_kw_args), keyword_names_idx));
+                    source_offset, callable_reg[0], call_args[0],
+                    uint8_t(n_pos_args), keyword_value_regs[0],
+                    uint8_t(n_kw_args), keyword_names_idx));
                 return Expected<void>::ok();
             }
 
@@ -1942,10 +1942,10 @@ namespace cl
             for(size_t i = 0; i < args.size(); ++i)
             {
                 CL_TRY(codegen_node_into_specific_register(
-                    call_argument_value(args[i]), call_args + i));
+                    call_argument_value(args[i]), call_args[i]));
             }
-            CL_TRY(code_obj->emit_call_positional(source_offset, callable_reg,
-                                                  call_args, args.size()));
+            CL_TRY(code_obj->emit_call_positional(
+                source_offset, callable_reg[0], call_args[0], args.size()));
             return Expected<void>::ok();
         }
 
@@ -1958,9 +1958,9 @@ namespace cl
             for(size_t i = 0; i < children.size(); ++i)
             {
                 CL_TRY(
-                    codegen_node_into_specific_register(children[i], regs + i));
+                    codegen_node_into_specific_register(children[i], regs[i]));
             }
-            CL_TRY(code_obj->emit_create_list(source_offset, regs,
+            CL_TRY(code_obj->emit_create_list(source_offset, regs[0],
                                               children.size()));
             return Expected<void>::ok();
         }
@@ -1974,9 +1974,9 @@ namespace cl
             for(size_t i = 0; i < children.size(); ++i)
             {
                 CL_TRY(
-                    codegen_node_into_specific_register(children[i], regs + i));
+                    codegen_node_into_specific_register(children[i], regs[i]));
             }
-            CL_TRY(code_obj->emit_create_tuple(source_offset, regs,
+            CL_TRY(code_obj->emit_create_tuple(source_offset, regs[0],
                                                children.size()));
             return Expected<void>::ok();
         }
@@ -1990,16 +1990,16 @@ namespace cl
             for(size_t i = 0; i < children.size(); ++i)
             {
                 CL_TRY(
-                    codegen_node_into_specific_register(children[i], regs + i));
+                    codegen_node_into_specific_register(children[i], regs[i]));
             }
-            CL_TRY(code_obj->emit_create_dict(source_offset, regs,
+            CL_TRY(code_obj->emit_create_dict(source_offset, regs[0],
                                               children.size() / 2));
             return Expected<void>::ok();
         }
 
         Expected<void> codegen_slice_part_into_register(uint32_t source_offset,
                                                         int32_t part_idx,
-                                                        uint32_t reg)
+                                                        RegisterIndex reg)
         {
             if(part_idx >= 0)
             {
@@ -2021,7 +2021,7 @@ namespace cl
 
             TemporaryReg start_reg(*code_obj);
             CL_TRY(codegen_slice_part_into_register(source_offset, children[0],
-                                                    start_reg));
+                                                    start_reg[0]));
 
             if(children[2] < 0)
             {
@@ -2034,16 +2034,16 @@ namespace cl
                     CL_TRY(code_obj->emit_lda_none(source_offset));
                 }
                 CL_TRY(code_obj->emit_create_binary_slice(source_offset,
-                                                          start_reg));
+                                                          start_reg[0]));
                 return Expected<void>::ok();
             }
 
             TemporaryReg stop_reg(*code_obj);
             CL_TRY(codegen_slice_part_into_register(source_offset, children[1],
-                                                    stop_reg));
+                                                    stop_reg[0]));
             CL_TRY(codegen_node(children[2]));
-            CL_TRY(code_obj->emit_create_ternary_slice(source_offset, start_reg,
-                                                       stop_reg));
+            CL_TRY(code_obj->emit_create_ternary_slice(
+                source_offset, start_reg[0], stop_reg[0]));
             return Expected<void>::ok();
         }
 
@@ -2088,18 +2088,18 @@ namespace cl
             else
             {
                 TemporaryReg lhs_value_reg(*code_obj);
-                CL_TRY(code_obj->emit_star(source_offset, lhs_value_reg));
+                CL_TRY(code_obj->emit_star(source_offset, lhs_value_reg[0]));
                 CL_TRY(codegen_node(children[1]));
                 CL_TRY(code_obj->emit_operator_reg(
-                    source_offset, entry.standard, lhs_value_reg,
+                    source_offset, entry.standard, lhs_value_reg[0],
                     entry.bytecode_format));
             }
 
             TemporaryReg value_reg(*code_obj);
-            CL_TRY(code_obj->emit_star(source_offset, value_reg));
+            CL_TRY(code_obj->emit_star(source_offset, value_reg[0]));
             CL_TRY(code_obj->emit_ldar(source_offset, key_reg.reg));
             CL_TRY(code_obj->emit_set_item(source_offset, receiver_reg.reg,
-                                           value_reg));
+                                           value_reg[0]));
             return Expected<void>::ok();
         }
 
@@ -2137,10 +2137,10 @@ namespace cl
                 }
 
                 TemporaryReg value_reg(*code_obj);
-                CL_TRY(code_obj->emit_star(source_offset, value_reg));
+                CL_TRY(code_obj->emit_star(source_offset, value_reg[0]));
                 ScopedRegister computed_receiver_reg =
                     CL_TRY(codegen_node_into_a_register(lhs_children[0]));
-                CL_TRY(code_obj->emit_ldar(source_offset, value_reg));
+                CL_TRY(code_obj->emit_ldar(source_offset, value_reg[0]));
                 CL_TRY(code_obj->emit_store_attr(
                     source_offset, computed_receiver_reg.reg, constant_idx));
                 return Expected<void>::ok();
@@ -2165,10 +2165,10 @@ namespace cl
             else
             {
                 TemporaryReg lhs_value_reg(*code_obj);
-                CL_TRY(code_obj->emit_star(source_offset, lhs_value_reg));
+                CL_TRY(code_obj->emit_star(source_offset, lhs_value_reg[0]));
                 CL_TRY(codegen_node(children[1]));
                 CL_TRY(code_obj->emit_operator_reg(
-                    source_offset, entry.standard, lhs_value_reg,
+                    source_offset, entry.standard, lhs_value_reg[0],
                     entry.bytecode_format));
             }
 
@@ -2318,7 +2318,7 @@ namespace cl
 
         Expected<void> emit_context_exit_call(uint32_t source_offset,
                                               RegisterIndex manager_reg,
-                                              uint32_t call_args)
+                                              RegisterIndex call_args)
         {
             CL_TRY(code_obj->emit_mov(source_offset, call_args, manager_reg));
             CL_TRY(code_obj->emit_call_special_method(
@@ -2335,11 +2335,11 @@ namespace cl
             for(uint8_t arg_idx = 0; arg_idx < 3; ++arg_idx)
             {
                 CL_TRY(code_obj->emit_lda_none(source_offset));
-                CL_TRY(code_obj->emit_star(source_offset,
-                                           call_args + 1 + arg_idx));
+                CL_TRY(
+                    code_obj->emit_star(source_offset, call_args[1 + arg_idx]));
             }
-            CL_TRY(
-                emit_context_exit_call(source_offset, manager_reg, call_args));
+            CL_TRY(emit_context_exit_call(source_offset, manager_reg,
+                                          call_args[0]));
             return Expected<void>::ok();
         }
 
@@ -2465,9 +2465,9 @@ namespace cl
             }
 
             TemporaryReg saved_exception(*code_obj);
-            CL_TRY(code_obj->emit_drain_active_exception_into(source_offset,
-                                                              saved_exception));
-            CL_TRY(code_obj->emit_ldar(source_offset, saved_exception));
+            CL_TRY(code_obj->emit_drain_active_exception_into(
+                source_offset, saved_exception[0]));
+            CL_TRY(code_obj->emit_ldar(source_offset, saved_exception[0]));
             CL_TRY(emit_variable_store(source_offset, name_idx));
             return Expected<void>::ok();
         }
@@ -2497,10 +2497,10 @@ namespace cl
                 }
 
                 TemporaryReg value_reg(*code_obj);
-                CL_TRY(code_obj->emit_star(source_offset, value_reg));
+                CL_TRY(code_obj->emit_star(source_offset, value_reg[0]));
                 ScopedRegister receiver_reg =
                     CL_TRY(codegen_node_into_a_register(target_children[0]));
-                CL_TRY(code_obj->emit_ldar(source_offset, value_reg));
+                CL_TRY(code_obj->emit_ldar(source_offset, value_reg[0]));
                 CL_TRY(code_obj->emit_store_attr(
                     source_offset, receiver_reg.reg, constant_idx));
                 return Expected<void>::ok();
@@ -2511,12 +2511,12 @@ namespace cl
             {
                 AstChildren target_children = av.children[target_idx];
                 TemporaryReg value_reg(*code_obj);
-                CL_TRY(code_obj->emit_star(source_offset, value_reg));
+                CL_TRY(code_obj->emit_star(source_offset, value_reg[0]));
                 ScopedRegister receiver_reg =
                     CL_TRY(codegen_node_into_a_register(target_children[0]));
                 CL_TRY(codegen_node(target_children[1]));
                 CL_TRY(code_obj->emit_set_item(source_offset, receiver_reg.reg,
-                                               value_reg));
+                                               value_reg[0]));
                 return Expected<void>::ok();
             }
 
@@ -2587,16 +2587,17 @@ namespace cl
             int32_t context_expr_idx = item_children[0];
             TemporaryReg manager_reg(*code_obj);
             CL_TRY(codegen_node_into_specific_register(context_expr_idx,
-                                                       manager_reg));
+                                                       manager_reg[0]));
 
             {
                 TemporaryReg call_args(*code_obj, 1,
                                        RegisterAlignment::CallFrame);
-                CL_TRY(
-                    code_obj->emit_mov(source_offset, call_args, manager_reg));
+                CL_TRY(code_obj->emit_mov(source_offset, call_args[0],
+                                          manager_reg[0]));
                 CL_TRY(code_obj->emit_call_special_method(
-                    source_offset, call_args, CL_TRY(enter_method_name_idx()),
-                    0, CL_TRY(context_manager_protocol_type_error_idx()),
+                    source_offset, call_args[0],
+                    CL_TRY(enter_method_name_idx()), 0,
+                    CL_TRY(context_manager_protocol_type_error_idx()),
                     CL_TRY(context_manager_protocol_message_idx())));
             }
 
@@ -2623,13 +2624,13 @@ namespace cl
             {
                 ExceptionTableRangeBuilder range(code_obj, exceptional_target);
                 active_cleanups.push_back(CleanupContext::with_exit(
-                    source_offset, RegisterIndex(manager_reg), &range));
+                    source_offset, manager_reg[0], &range));
                 CL_TRY(codegen_protected_body());
                 active_cleanups.pop_back();
                 range.close();
             }
 
-            CL_TRY(emit_context_exit_none_call(source_offset, manager_reg));
+            CL_TRY(emit_context_exit_none_call(source_offset, manager_reg[0]));
             CL_TRY(code_obj->emit_jump(source_offset, done_target));
 
             CL_TRY(exceptional_target.resolve());
@@ -2641,18 +2642,18 @@ namespace cl
                     interned_string(thread, L"__class__")));
 
                 CL_TRY(code_obj->emit_drain_active_exception_into(
-                    source_offset, saved_exception));
-                CL_TRY(code_obj->emit_load_attr(source_offset, saved_exception,
-                                                class_name_idx));
-                CL_TRY(code_obj->emit_star(source_offset, call_args + 1));
-                CL_TRY(code_obj->emit_mov(source_offset, call_args + 2,
-                                          saved_exception));
+                    source_offset, saved_exception[0]));
+                CL_TRY(code_obj->emit_load_attr(
+                    source_offset, saved_exception[0], class_name_idx));
+                CL_TRY(code_obj->emit_star(source_offset, call_args[1]));
+                CL_TRY(code_obj->emit_mov(source_offset, call_args[2],
+                                          saved_exception[0]));
                 CL_TRY(code_obj->emit_lda_none(source_offset));
-                CL_TRY(code_obj->emit_star(source_offset, call_args + 3));
-                CL_TRY(emit_context_exit_call(source_offset, manager_reg,
-                                              call_args));
+                CL_TRY(code_obj->emit_star(source_offset, call_args[3]));
+                CL_TRY(emit_context_exit_call(source_offset, manager_reg[0],
+                                              call_args[0]));
                 CL_TRY(code_obj->emit_jump_if_true(source_offset, done_target));
-                CL_TRY(code_obj->emit_ldar(source_offset, saved_exception));
+                CL_TRY(code_obj->emit_ldar(source_offset, saved_exception[0]));
                 CL_TRY(code_obj->emit_raise_unwind(source_offset));
             }
 
@@ -2698,11 +2699,11 @@ namespace cl
             {
                 TemporaryReg saved_exception(*code_obj);
                 CL_TRY(code_obj->emit_drain_active_exception_into(
-                    source_offset, saved_exception));
-                CL_TRY(with_caught_exception_reg(
-                    RegisterIndex(saved_exception),
-                    [&] { return codegen_node(statement.finally_body); }));
-                CL_TRY(code_obj->emit_ldar(source_offset, saved_exception));
+                    source_offset, saved_exception[0]));
+                CL_TRY(with_caught_exception_reg(saved_exception[0], [&] {
+                    return codegen_node(statement.finally_body);
+                }));
+                CL_TRY(code_obj->emit_ldar(source_offset, saved_exception[0]));
                 CL_TRY(code_obj->emit_raise_unwind(source_offset));
             }
 
@@ -2734,10 +2735,10 @@ namespace cl
             {
                 TemporaryReg saved_exception(*code_obj);
                 CL_TRY(code_obj->emit_drain_active_exception_into(
-                    source_offset, saved_exception));
+                    source_offset, saved_exception[0]));
                 CL_TRY(emit_exception_handler_binding_cleanup(source_offset,
                                                               name_idx));
-                CL_TRY(code_obj->emit_ldar(source_offset, saved_exception));
+                CL_TRY(code_obj->emit_ldar(source_offset, saved_exception[0]));
                 CL_TRY(code_obj->emit_raise_unwind(source_offset));
             }
 
@@ -2795,17 +2796,16 @@ namespace cl
                     {
                         TemporaryReg saved_exception(*code_obj);
                         CL_TRY(code_obj->emit_drain_active_exception_into(
-                            handler_source_offset, saved_exception));
+                            handler_source_offset, saved_exception[0]));
                         if(binds_exception_name)
                         {
                             CL_TRY(code_obj->emit_ldar(handler_source_offset,
-                                                       saved_exception));
+                                                       saved_exception[0]));
                             CL_TRY(emit_variable_store(handler_source_offset,
                                                        handler.name));
                         }
-                        CL_TRY(with_caught_exception_reg(
-                            RegisterIndex(saved_exception),
-                            codegen_handler_body));
+                        CL_TRY(with_caught_exception_reg(saved_exception[0],
+                                                         codegen_handler_body));
                         CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                    done_target));
                     }
@@ -2836,16 +2836,16 @@ namespace cl
                 {
                     TemporaryReg saved_exception(*code_obj);
                     CL_TRY(code_obj->emit_drain_active_exception_into(
-                        handler_source_offset, saved_exception));
+                        handler_source_offset, saved_exception[0]));
                     if(binds_exception_name)
                     {
                         CL_TRY(code_obj->emit_ldar(handler_source_offset,
-                                                   saved_exception));
+                                                   saved_exception[0]));
                         CL_TRY(emit_variable_store(handler_source_offset,
                                                    handler.name));
                     }
-                    CL_TRY(with_caught_exception_reg(
-                        RegisterIndex(saved_exception), codegen_handler_body));
+                    CL_TRY(with_caught_exception_reg(saved_exception[0],
+                                                     codegen_handler_body));
                     CL_TRY(code_obj->emit_jump(handler_source_offset,
                                                done_target));
                 }
@@ -2888,7 +2888,7 @@ namespace cl
 
         Expected<void> codegen_iterator_driven_for_loop(
             uint32_t source_offset, int32_t target_idx, int32_t body_idx,
-            uint32_t iterator_reg, JumpTarget &else_target,
+            RegisterIndex iterator_reg, JumpTarget &else_target,
             JumpTarget &break_target)
         {
             JumpTarget loop_start_target(code_obj);
@@ -2911,12 +2911,12 @@ namespace cl
             {
                 TemporaryReg call_args(*code_obj, 1,
                                        RegisterAlignment::CallFrame);
-                CL_TRY(
-                    code_obj->emit_mov(source_offset, call_args, iterator_reg));
+                CL_TRY(code_obj->emit_mov(source_offset, call_args[0],
+                                          iterator_reg));
                 ExceptionTableRangeBuilder range(code_obj,
                                                  stop_iteration_handler_target);
                 CL_TRY(code_obj->emit_call_special_method(
-                    source_offset, call_args, next_constant_idx, 0,
+                    source_offset, call_args[0], next_constant_idx, 0,
                     not_iterator_type_constant_idx,
                     not_iterator_message_constant_idx));
                 range.close();
@@ -2963,11 +2963,11 @@ namespace cl
             JumpTarget break_target(code_obj);
 
             CL_TRY(codegen_node_into_specific_register(call_children[0],
-                                                       range_regs + 0));
+                                                       range_regs[0]));
             for(size_t i = 0; i < args.size(); ++i)
             {
                 CL_TRY(codegen_node_into_specific_register(
-                    call_argument_value(args[i]), range_regs + 1 + i));
+                    call_argument_value(args[i]), range_regs[1 + i]));
             }
 
             Bytecode prep_opcode = Bytecode::Invalid;
@@ -2991,12 +2991,12 @@ namespace cl
             }
 
             CL_TRY(code_obj->emit_for_prep_range(source_offset, prep_opcode,
-                                                 range_regs,
+                                                 range_regs[0],
                                                  generic_fallback_target));
 
             CL_TRY(fast_loop_start_target.resolve());
             CL_TRY(code_obj->emit_for_iter_range(source_offset, iter_opcode,
-                                                 range_regs, else_target));
+                                                 range_regs[0], else_target));
             CL_TRY(emit_variable_store(source_offset, target_idx));
             CL_TRY(codegen_loop_body(body_idx, break_target,
                                      fast_continue_target));
@@ -3010,11 +3010,11 @@ namespace cl
                                        RegisterAlignment::CallFrame);
                 for(size_t i = 0; i < args.size(); ++i)
                 {
-                    CL_TRY(code_obj->emit_mov(source_offset, call_args + i,
-                                              range_regs + 1 + i));
+                    CL_TRY(code_obj->emit_mov(source_offset, call_args[i],
+                                              range_regs[1 + i]));
                 }
-                CL_TRY(code_obj->emit_call_positional(source_offset, range_regs,
-                                                      call_args, n_args));
+                CL_TRY(code_obj->emit_call_positional(
+                    source_offset, range_regs[0], call_args[0], n_args));
             }
             uint8_t iter_constant_idx = CL_TRY(code_obj->allocate_constant(
                 interned_string(thread, L"__iter__")));
@@ -3027,15 +3027,15 @@ namespace cl
             {
                 TemporaryReg call_args(*code_obj, 1,
                                        RegisterAlignment::CallFrame);
-                CL_TRY(code_obj->emit_star(source_offset, call_args));
+                CL_TRY(code_obj->emit_star(source_offset, call_args[0]));
                 CL_TRY(code_obj->emit_call_special_method(
-                    source_offset, call_args, iter_constant_idx, 0,
+                    source_offset, call_args[0], iter_constant_idx, 0,
                     not_iterable_type_constant_idx,
                     not_iterable_message_constant_idx));
             }
-            CL_TRY(code_obj->emit_star(source_offset, iterator_reg));
+            CL_TRY(code_obj->emit_star(source_offset, iterator_reg[0]));
             CL_TRY(codegen_iterator_driven_for_loop(source_offset, target_idx,
-                                                    body_idx, iterator_reg,
+                                                    body_idx, iterator_reg[0],
                                                     else_target, break_target));
 
             CL_TRY(else_target.resolve());
@@ -3059,15 +3059,13 @@ namespace cl
                 CL_TRY(codegen_node_into_a_register(children[0]));
             TemporaryReg intermediate_regs(*code_obj,
                                            children.size() > 3 ? 2 : 1);
-            int32_t first_intermediate_reg = intermediate_regs;
-            int32_t recv = recv_reg.reg;
+            RegisterIndex recv = recv_reg.reg;
             for(size_t i = 1; i < children.size(); ++i)
             {
                 bool last = i == children.size() - 1;
                 // Only the temporaries are destinations. The
                 // initial receiver may be a borrowed local.
-                int32_t prod =
-                    last ? -1 : first_intermediate_reg + int32_t((i - 1) % 2);
+                RegisterIndex prod = last ? -1 : intermediate_regs[(i - 1) % 2];
 
                 CL_TRY(codegen_comparison_fragment(children[i], recv, prod));
 
@@ -3307,15 +3305,15 @@ namespace cl
                         else
                         {
                             TemporaryReg module_reg(*code_obj);
-                            CL_TRY(
-                                code_obj->emit_star(source_offset, module_reg));
+                            CL_TRY(code_obj->emit_star(source_offset,
+                                                       module_reg[0]));
                             for(int32_t alias_idx: aliases)
                             {
                                 uint8_t name_idx =
                                     CL_TRY(code_obj->allocate_constant(
                                         av.constants[alias_idx]));
                                 CL_TRY(code_obj->emit_ldar(source_offset,
-                                                           module_reg));
+                                                           module_reg[0]));
                                 CL_TRY(code_obj->emit_import_from(source_offset,
                                                                   name_idx));
                                 CL_TRY(emit_store_accumulator_to_target(
@@ -3739,17 +3737,17 @@ namespace cl
                             TemporaryReg call_args(
                                 *code_obj, 1, RegisterAlignment::CallFrame);
                             CL_TRY(codegen_node_into_specific_register(
-                                iterable_idx, call_args));
+                                iterable_idx, call_args[0]));
                             CL_TRY(code_obj->emit_call_special_method(
-                                source_offset, call_args, iter_constant_idx, 0,
-                                not_iterable_type_constant_idx,
+                                source_offset, call_args[0], iter_constant_idx,
+                                0, not_iterable_type_constant_idx,
                                 not_iterable_message_constant_idx));
                         }
-                        CL_TRY(
-                            code_obj->emit_star(source_offset, iterator_reg));
+                        CL_TRY(code_obj->emit_star(source_offset,
+                                                   iterator_reg[0]));
                         CL_TRY(codegen_iterator_driven_for_loop(
-                            source_offset, target_idx, body_idx, iterator_reg,
-                            else_target, break_target));
+                            source_offset, target_idx, body_idx,
+                            iterator_reg[0], else_target, break_target));
                         CL_TRY(else_target.resolve());
                         if(else_idx >= 0)
                         {
@@ -3810,11 +3808,11 @@ namespace cl
                         {
                             TemporaryReg return_value(*code_obj);
                             CL_TRY(code_obj->emit_star(source_offset,
-                                                       return_value));
+                                                       return_value[0]));
                             CL_TRY(emit_active_cleanups_until_and_then(
                                 0, [&]() -> Expected<void> {
-                                    CL_TRY(code_obj->emit_ldar(source_offset,
-                                                               return_value));
+                                    CL_TRY(code_obj->emit_ldar(
+                                        source_offset, return_value[0]));
                                     CL_TRY(
                                         code_obj->emit_return(source_offset));
                                     return Expected<void>::ok();
@@ -4112,8 +4110,7 @@ namespace cl
     {
         uint32_t source_offset = av.source_offsets[function_idx];
         int32_t body_idx = av.children[function_idx][1];
-        bool has_cells = !analysis.free_bindings.empty();
-        if(has_cells)
+        if(!analysis.free_bindings.empty())
         {
             code_obj->set_n_freevars(uint32_t(analysis.free_bindings.size()));
             CL_TRY(code_obj->emit_copy_free_vars(source_offset));
@@ -4122,7 +4119,6 @@ namespace cl
         {
             if(binding.scope == BindingScope::Cell)
             {
-                has_cells = true;
                 CL_TRY(code_obj->emit_make_cell(source_offset,
                                                 binding.local_slot_idx));
             }
@@ -4138,16 +4134,7 @@ namespace cl
             CL_TRY(code_obj->emit_lda_none(source_offset));
             CL_TRY(code_obj->emit_return(source_offset));
         }
-        CodeObject *code = CL_TRY(code_obj->finalize());
-        if(has_cells && (code->highest_parameter_offset() > INT8_MAX ||
-                         code->get_padded_n_ordinary_below_frame_slots() >=
-                             uint32_t(-INT8_MIN)))
-        {
-            return Expected<CodeObject *>::raise_exception(
-                thread, L"SyntaxError",
-                L"closure frame exceeds bytecode register range");
-        }
-        return Expected<CodeObject *>::ok(code);
+        return code_obj->finalize();
     }
 
     Expected<CodeObject *> AstCodegen::run_class_body(uint32_t source_offset,
