@@ -139,21 +139,21 @@ namespace cl::jit
         EXPECT_EQ(simd_scratch.temporary, scratch.simd.temporary);
     }
 
-    TEST(JitStackLocation, KeepsSemanticKindSeparateFromPhysicalIdentity)
+    TEST(JitStackLocation, StackAreaIsPartOfCellIdentity)
     {
         StackLocation incoming(StackLocationKind::IncomingParameter, 7);
         StackLocation outgoing(StackLocationKind::OutgoingCallArgument, 7);
-        StackLocation local(StackLocationKind::LocalOrTemporary, -3);
+        StackLocation local(StackLocationKind::FrameHeader, -3);
         StackLocation spill(StackLocationKind::SpillSlot, -19);
 
         EXPECT_EQ(StackLocationKind::IncomingParameter, incoming.kind());
         EXPECT_EQ(StackLocationKind::OutgoingCallArgument, outgoing.kind());
-        EXPECT_EQ(StackLocationKind::LocalOrTemporary, local.kind());
+        EXPECT_EQ(StackLocationKind::FrameHeader, local.kind());
         EXPECT_EQ(StackLocationKind::SpillSlot, spill.kind());
         EXPECT_EQ(7, incoming.byte_offset());
         EXPECT_EQ(-19, spill.byte_offset());
-        EXPECT_TRUE(incoming.aliases(outgoing));
-        EXPECT_FALSE(incoming.aliases(local));
+        EXPECT_NE(incoming, outgoing);
+        EXPECT_NE(incoming, local);
     }
 
     TEST(JitPhysicalLocation, RepresentsRegistersAndSemanticStackLocations)
@@ -171,20 +171,17 @@ namespace cl::jit
         EXPECT_EQ(x0, reg.reg());
         EXPECT_EQ(reg, same_reg);
         EXPECT_NE(reg, other_reg);
-        EXPECT_TRUE(reg.aliases(same_reg));
-        EXPECT_FALSE(reg.aliases(other_reg));
-        EXPECT_FALSE(reg.aliases(incoming));
+        EXPECT_NE(reg, incoming);
         EXPECT_TRUE(incoming.is_stack());
         EXPECT_EQ(StackLocationKind::IncomingParameter,
                   incoming.stack().kind());
-        EXPECT_EQ(incoming, outgoing);
-        EXPECT_TRUE(incoming.aliases(outgoing));
+        EXPECT_NE(incoming, outgoing);
 
         absl::flat_hash_map<PhysicalLocation, int> locations;
         locations.emplace(reg, 1);
         locations.emplace(incoming, 2);
         EXPECT_EQ(1, locations.at(same_reg));
-        EXPECT_EQ(2, locations.at(outgoing));
+        EXPECT_FALSE(locations.contains(outgoing));
     }
 
     TEST(JitLocationRequirement, RepresentsLocationRequirements)
@@ -225,7 +222,7 @@ namespace cl::jit
                 StackLocation(StackLocationKind::OutgoingCallArgument, -8)));
         LocationRequirement local =
             LocationRequirement::fixed(PhysicalLocation::stack(
-                StackLocation(StackLocationKind::LocalOrTemporary, -2)));
+                StackLocation(StackLocationKind::FrameHeader, -2)));
 
         InstructionAllocationConstraints constraints(
             move,

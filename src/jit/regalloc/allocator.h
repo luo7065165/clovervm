@@ -25,9 +25,8 @@ namespace cl::jit::regalloc
                                               // padding.
     };
 
-    // Both entry points require published MachineSSA and disjoint or
-    // identical fixed stack cells at nonnegative byte offsets from FP.
-    // Spills grow down from offset zero and own all storage below FP.
+    // Both entry points require published MachineSSA. Fixed cells must be
+    // identical or disjoint within each area. SpillSlot is allocator-owned.
     Result<RegisterAllocation, RegisterAllocationError>
     allocate_registers(const ControlFlowGraph &graph,
                        const AllocationConstraints &constraints);

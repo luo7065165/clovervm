@@ -1,4 +1,5 @@
 import CloverJIT.Block
+import CloverJIT.StackLocation
 
 namespace CloverJIT.Allocation
 
@@ -28,8 +29,8 @@ structure AllocationTarget (T : Target) where
   Register : RegisterClass → Type
   registers : (c : RegisterClass) → List (Register c)
   access : (ty : T.AllocationType) → Register (registerClass ty) → T.ProgramRegisterAccess ty
-  /-- Signed byte offset from the aligned frame base. -/
-  stackOffset : {ty : T.AllocationType} → T.StackAccess ty → Int
+  StackArea : Type
+  stackLocation : {ty : T.AllocationType} → T.StackAccess ty → StackLocation StackArea
   validFixed : {ty : T.AllocationType} → ProgramLocation T ty → Bool
   interferes : Interference T
   interferenceDecidable : DecidableRel interferes

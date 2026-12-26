@@ -21,7 +21,7 @@ namespace cl::jit::regalloc
         order_connections_for_packing(scan);
         PackedProblem problem = finalize(target, scan, pack(scan), frequencies);
 
-        // Only allocator-created spills occupy the frame below FP.
+        // The spill area starts empty and grows down from offset zero.
         AllocationState state = initial_allocation_state(target, problem, 0);
         switch(assign(target, problem, frequencies, state))
         {

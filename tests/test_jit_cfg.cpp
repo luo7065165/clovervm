@@ -188,7 +188,7 @@ namespace cl::jit
         CompilationSession session{test::compiler_thread()};
         GraphBuilder factory(session, IRLevel::Machine);
         PhysicalRegister reg(RegisterClass::GPR, 0);
-        StackLocation stack(StackLocationKind::LocalOrTemporary, -1);
+        StackLocation stack(StackLocationKind::FrameHeader, -1);
         std::array<Instruction, 3> copies{
             factory.make_instruction<RegisterMoveInstruction>(
                 reg, PhysicalRegister(RegisterClass::GPR, 1)),

@@ -94,7 +94,7 @@ namespace cl::jit
                         AccessTiming::Late,
                         LocationRequirement::fixed(
                             PhysicalLocation::stack(StackLocation(
-                                StackLocationKind::LocalOrTemporary,
+                                StackLocationKind::FrameHeader,
                                 frame_offset *
                                     static_cast<int32_t>(sizeof(Value)))))});
             }

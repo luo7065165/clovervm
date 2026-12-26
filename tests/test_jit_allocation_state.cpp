@@ -176,20 +176,20 @@ namespace cl::jit::regalloc
                   storage(AllocationType::GPR64Raw, x0));
     }
 
-    TEST(JitAllocationState, OccupancyUsesStackOffset)
+    TEST(JitAllocationState, OccupancyUsesAreaAndOffset)
     {
         using enum StackLocationKind;
         OccupancyTable table;
         const PhysicalLocation cell =
-            PhysicalLocation::stack({LocalOrTemporary, -8});
-        const PhysicalLocation alias =
+            PhysicalLocation::stack({FrameHeader, -8});
+        const PhysicalLocation outgoing =
             PhysicalLocation::stack({OutgoingCallArgument, -8});
         const PhysicalLocation spill =
             PhysicalLocation::stack({SpillSlot, -16});
         const OccupiedInterval entry{{2, 8}, SliceId(7)};
         EXPECT_TRUE(table.lookup(cell).empty());
         table.get_or_create(cell).push_back(entry);
-        EXPECT_EQ(Occupancy{entry}, table.lookup(alias));
+        EXPECT_TRUE(table.lookup(outgoing).empty());
         EXPECT_TRUE(table.lookup(spill).empty());
         table.get_or_create(spill).push_back({{2, 8}, SliceId(9)});
         EXPECT_EQ(Occupancy{entry}, table.lookup(cell));
@@ -227,15 +227,18 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(tagged && unboxed);
         const Storage first = storage(GPR64Tagged, *tagged);
         const Storage second = storage(SIMD64, *unboxed);
-        EXPECT_EQ(Storage(StackExtent{-8, 8}), first);
-        EXPECT_EQ(Storage(StackExtent{-16, 8}), second);
+        EXPECT_EQ(Storage(StackExtent{{StackLocationKind::SpillSlot, -8}, 8}),
+                  first);
+        EXPECT_EQ(Storage(StackExtent{{StackLocationKind::SpillSlot, -16}, 8}),
+                  second);
         EXPECT_EQ(-16, region.boundary());
 
         for(int32_t i = 0; i < FrameHeaderSize; ++i)
         {
-            const int64_t slot = FrameHeaderPreviousFpOffset + i;
-            const StackExtent header{slot * int64_t(sizeof(Value)),
-                                     sizeof(Value)};
+            const int32_t slot = FrameHeaderPreviousFpOffset + i;
+            const StackExtent header{
+                {StackLocationKind::FrameHeader, slot * int32_t(sizeof(Value))},
+                sizeof(Value)};
             EXPECT_FALSE(interferes(first, header));
             EXPECT_FALSE(interferes(second, header));
         }
@@ -312,15 +315,15 @@ namespace cl::jit::regalloc
         for(AllocationType type: {GPR64Raw, GPR64Tagged, SIMD64})
         {
             ASSERT_EQ(3u, region.count(type));
-            EXPECT_TRUE(first->exactly_matches(region.slot(type, 0)));
-            EXPECT_TRUE(second->exactly_matches(region.slot(type, 1)));
-            EXPECT_TRUE(third->exactly_matches(region.slot(type, 2)));
+            EXPECT_EQ(*first, region.slot(type, 0));
+            EXPECT_EQ(*second, region.slot(type, 1));
+            EXPECT_EQ(*third, region.slot(type, 2));
         }
         // GPR32Raw reserves eight bytes but cannot reuse an eight-byte slot.
         ASSERT_EQ(1u, region.count(GPR32Raw));
-        EXPECT_TRUE(narrow->exactly_matches(region.slot(GPR32Raw, 0)));
+        EXPECT_EQ(*narrow, region.slot(GPR32Raw, 0));
         ASSERT_EQ(1u, region.count(SIMD128));
-        EXPECT_TRUE(wide->exactly_matches(region.slot(SIMD128, 0)));
+        EXPECT_EQ(*wide, region.slot(SIMD128, 0));
         EXPECT_EQ(boundary, region.boundary());
     }
 
@@ -342,7 +345,8 @@ namespace cl::jit::regalloc
                          << initial << " " << int(first) << " " << int(second)
                          << " " << int(third));
             SpillRegion region(initial);
-            const StackExtent fixed{initial, 16};
+            const StackExtent fixed{{StackLocationKind::SpillSlot, initial},
+                                    16};
             std::vector<Slot> slots;
             for(AllocationType type: {first, second, third})
             {
@@ -353,8 +357,8 @@ namespace cl::jit::regalloc
                 ASSERT_TRUE(location->is_stack());
                 const StackExtent extent =
                     std::get<StackExtent>(storage(type, *location));
-                EXPECT_EQ(0, extent.byte_offset % width);
-                EXPECT_LE(extent.byte_offset + width, initial);
+                EXPECT_EQ(0, extent.location.byte_offset() % width);
+                EXPECT_LE(extent.location.byte_offset() + width, initial);
                 EXPECT_FALSE(interferes(extent, fixed));
                 slots.push_back({width, index, extent});
 
@@ -404,8 +408,7 @@ namespace cl::jit::regalloc
         EXPECT_FALSE(region.allocate(AllocationType::GPR64Raw));
         EXPECT_EQ(lowest, region.boundary());
         ASSERT_EQ(1u, region.count(AllocationType::GPR64Raw));
-        EXPECT_TRUE(
-            last->exactly_matches(region.slot(AllocationType::GPR64Raw, 0)));
+        EXPECT_EQ(*last, region.slot(AllocationType::GPR64Raw, 0));
     }
 
     TEST(JitAllocationState, OneUnassignedWholeSlicePerBundle)

@@ -114,10 +114,10 @@ namespace cl::jit::regalloc
         test::check_assignment(test::target, problem, state);
     }
 
-    TEST(JitAssignment, FixedCellCanEvictRegardlessOfStackKind)
+    TEST(JitAssignment, FixedArgumentCellsCanEvict)
     {
-        for(auto kind:
-            {StackLocationKind::LocalOrTemporary, StackLocationKind::SpillSlot})
+        for(auto kind: {StackLocationKind::IncomingParameter,
+                        StackLocationKind::OutgoingCallArgument})
         {
             SCOPED_TRACE(testing::PrintToString(kind));
             const auto cell = PhysicalLocation::stack({kind, -8});

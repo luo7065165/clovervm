@@ -60,12 +60,18 @@ class ValidationTests(unittest.TestCase):
     def test_fixed_cells(self):
         problem = fixture()
         cells = problem["target"]["fixed_cells"]
-        cells.append({"size": 8, "byte_offset": -4})
+        cells.append({"kind": "incoming_parameter", "size": 8, "byte_offset": -4})
         self.assertEqual(compare.compare(problem), "feasible")
         problem["live_ranges"][2]["occurrences"][1]["requirement"] = "xstack1"
         self.assertEqual(compare.compare(problem), "rejected")
+        cells[1]["kind"] = "outgoing_call_argument"
+        self.assertEqual(compare.compare(problem), "feasible")
         cells[1]["byte_offset"] = -8
         self.assertEqual(compare.compare(problem), "feasible")
+        cells[1]["kind"] = "incoming_parameter"
+        self.assertEqual(compare.compare(problem), "feasible")
+        cells[1]["kind"] = "spill_slot"
+        self.assertEqual(compare.compare(problem), "rejected")
 
     def test_bounds(self):
         problem = fixture()

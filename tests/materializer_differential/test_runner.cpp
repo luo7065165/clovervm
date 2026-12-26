@@ -182,7 +182,7 @@ namespace cl::jit::differential
             return Json::parse(R"({
               "version":3,
               "scratch":{"gpr":{"saved":16,"temporary":17},"simd":{"saved":30,"temporary":31}},
-              "stack_slots":[{"kind":"spill_slot","byte_offset":-24},{"kind":"local_or_temporary","byte_offset":-72}],
+              "stack_slots":[{"kind":"spill_slot","byte_offset":-24},{"kind":"frame_header","byte_offset":-72}],
               "blocks":[{"id":9,"entry":[],"body":[{"id":13,"before":[]}],
                 "terminator":{"id":7,"kind":"conditional_branch","before":[],"exit":[],
                   "true":{"target":9,"transfers":[[["xstack0","xstack1"],["xstack1","xstack0"]]]},

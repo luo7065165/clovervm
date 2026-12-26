@@ -216,8 +216,7 @@ namespace cl::jit
         auto *original = builder.finalize();
 
         auto a = PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
-        auto b =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -16});
+        auto b = PhysicalLocation::stack({StackLocationKind::FrameHeader, -16});
         const ParallelTransfer simd{move(v(1), v(2)), move(v(2), v(1))};
         const ParallelTransfer gpr{{AllocationType::GPR64Raw, b, a},
                                    {AllocationType::GPR64Raw, a, b}};
@@ -430,7 +429,7 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const PhysicalLocation a =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
+            PhysicalLocation::stack({StackLocationKind::FrameHeader, -8});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const ParallelTransfer incoming{
@@ -485,13 +484,11 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const PhysicalLocation a =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -56});
-        const PhysicalLocation alias =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -64});
-        const ParallelTransfer swap{{GPR64Raw, b, alias}, {SIMD64, a, b}};
-        const ParallelTransfer undo{{SIMD64, b, a}, {GPR64Raw, alias, b}};
+        const ParallelTransfer swap{{GPR64Raw, b, a}, {SIMD64, a, b}};
+        const ParallelTransfer undo{{SIMD64, b, a}, {GPR64Raw, a, b}};
         Schedule schedule;
         schedule.exits[entry->id()] = {swap};
         schedule.edges[yes->id()] = {undo};
@@ -516,7 +513,7 @@ namespace cl::jit
         ASSERT_EQ(5u, helper->instruction_ids().size());
         expect_load(helper->instruction_at(0), v(30), a.stack());
         expect_load(helper->instruction_at(1), x(17), b.stack());
-        expect_store(helper->instruction_at(2), alias.stack(), x(17));
+        expect_store(helper->instruction_at(2), a.stack(), x(17));
         expect_store(helper->instruction_at(3), b.stack(), v(30));
         ASSERT_EQ(1u, helper->block_successor_edges().size());
         EXPECT_EQ(blocks[1], helper->block_successor_edges()[0]->target());

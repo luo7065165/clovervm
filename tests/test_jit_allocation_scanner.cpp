@@ -225,8 +225,7 @@ namespace cl::jit::regalloc
                     const auto expected =
                         state.slice_assignment(state.owning_slice({id, k}));
                     ASSERT_TRUE(expected);
-                    EXPECT_TRUE(
-                        locations.at(anchor).exactly_matches(*expected));
+                    EXPECT_EQ(locations.at(anchor), *expected);
                 }
             }
         }
@@ -758,7 +757,7 @@ namespace cl::jit::regalloc
         check(accumulator, PhysicalLocation::reg({RegisterClass::GPR, 20}));
         for(size_t i = 0; i < header.size(); ++i)
             check(header[i], PhysicalLocation::stack(StackLocation(
-                                 StackLocationKind::LocalOrTemporary,
+                                 StackLocationKind::FrameHeader,
                                  static_cast<int32_t>(i * sizeof(Value)))));
     }
 

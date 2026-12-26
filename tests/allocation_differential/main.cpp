@@ -198,24 +198,13 @@ namespace
             return;
         }
 
-        // Check the upward-growing Lean fixture layout. Use the actual C++
-        // extents for encoding, in the same index order after the fixed cells.
         std::vector<cl::jit::StackExtent> cells = problem.fixed_cells;
-        int64_t end = 0;
-        for(const auto &cell: cells)
-            end = std::max(end, cell.byte_offset + cell.byte_width);
-        const int64_t base = (end + 7) / 8 * 8;
         for(size_t i = 0; i < used.count; ++i)
         {
-            if(!std::in_range<int32_t>(base + 8 * int64_t(i)))
-            {
-                report["publication_error"] = "frame_offset_overflow";
-                return;
-            }
             // All eight-byte accesses share the same spill indices.
             const auto slot =
                 state.spill_region.slot(cl::jit::AllocationType::GPR64Raw, i);
-            cells.push_back({slot.stack().byte_offset(), 8});
+            cells.push_back({slot.stack(), 8});
         }
         report["publication"] = encode_publication(
             problem.scan, publish(problem.packed, state), cells);
@@ -250,8 +239,8 @@ namespace
         const auto &scan = problem.scan;
         const PackedProblem &packed = problem.packed;
         verify_connections(scan, packed);
-        AllocationState state = initial_allocation_state(
-            problem.target, packed, problem.spill_boundary);
+        AllocationState state =
+            initial_allocation_state(problem.target, packed, 0);
         const size_t count = packed.bundles.size();
         if(state.bundle_partitions.size() != count ||
            state.slices.size() != count ||

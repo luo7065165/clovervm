@@ -1240,7 +1240,8 @@ namespace cl::jit
 
     constexpr bool valid_stack_location_kind_attribute(uint32_t word)
     {
-        return word <= static_cast<uint32_t>(StackLocationKind::SpillSlot);
+        return word <=
+               static_cast<uint32_t>(StackLocationKind::OutgoingCallArgument);
     }
 
     inline PhysicalRegister

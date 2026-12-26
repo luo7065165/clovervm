@@ -168,7 +168,9 @@ namespace cl::jit::regalloc
         }
 
         // Distinct cells must be disjoint even if their lifetimes are disjoint.
-        std::ranges::sort(cells, {}, &StackExtent::byte_offset);
+        std::ranges::sort(cells, {}, [](const StackExtent &cell) {
+            return std::pair{cell.location.kind(), cell.location.byte_offset()};
+        });
         for(size_t i = 1; i < cells.size(); ++i)
             if(cells[i - 1] != cells[i] && interferes(cells[i - 1], cells[i]))
                 return false;
@@ -185,7 +187,7 @@ namespace cl::jit::regalloc
 
         absl::flat_hash_map<std::pair<Position, RegisterClass>, Pressure>
             pressure;
-        absl::flat_hash_set<std::pair<Position, int32_t>> fixed_cells;
+        absl::flat_hash_set<std::pair<Position, StackLocation>> fixed_cells;
         for(const LiveRange &range: scan.live_ranges)
         {
             const RegisterClass cls = register_class(range.type);
@@ -200,8 +202,7 @@ namespace cl::jit::regalloc
                 {
                     // Well-formedness rules out partial aliases.
                     for(Position p = interval.start; p < interval.stop; ++p)
-                        if(!fixed_cells.emplace(p, fixed->stack().byte_offset())
-                                .second)
+                        if(!fixed_cells.emplace(p, fixed->stack()).second)
                             return false;
                 }
                 else if(!pressure[{early(o.position), cls}].add(interval,

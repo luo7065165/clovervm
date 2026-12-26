@@ -242,16 +242,17 @@ namespace cl::jit
                       2 * sizeof(uint32_t));
         constexpr std::array<int32_t, 5> offsets{INT32_MIN, -17, 0, 23,
                                                  INT32_MAX};
-        for(auto kind: {StackLocationKind::IncomingParameter,
-                        StackLocationKind::LocalOrTemporary,
-                        StackLocationKind::OutgoingCallArgument,
-                        StackLocationKind::SpillSlot})
+        for(auto kind:
+            {StackLocationKind::IncomingParameter,
+             StackLocationKind::FrameHeader, StackLocationKind::SpillSlot,
+             StackLocationKind::OutgoingCallArgument})
         {
             for(int32_t offset: offsets)
             {
                 std::array<uint32_t, 2> words{};
                 encode_instruction_attribute_StackLocation(
                     nullptr, words.data(), StackLocation(kind, offset));
+                EXPECT_TRUE(valid_stack_location_kind_attribute(words[0]));
                 EXPECT_EQ(static_cast<uint32_t>(kind), words[0]);
                 EXPECT_EQ(static_cast<uint32_t>(offset), words[1]);
                 auto decoded = decode_instruction_attribute_StackLocation(

@@ -3373,7 +3373,7 @@ def replace_equal():
         EXPECT_NE(std::string::npos, observer.machine_ssa.find("cond_br %"));
         EXPECT_NE(std::string::npos, observer.machine.find(" = mov x"));
         EXPECT_NE(std::string::npos,
-                  observer.machine.find(" = load local_or_temporary("));
+                  observer.machine.find(" = load frame_header("));
         EXPECT_EQ(4u, observer.block_count);
         EXPECT_EQ(2u, observer.move_count);
         EXPECT_EQ(1u, observer.machine_unconditional_branch_count);
@@ -3566,7 +3566,7 @@ def replace_equal():
             builder.emplace_parameter<ParameterInstruction>(entry);
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
                                          32);
-        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -8);
+        constexpr StackLocation local(StackLocationKind::FrameHeader, -8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, x1);
         builder.emplace_instruction<RegisterStoreStackInstruction>(entry, local,
@@ -3608,7 +3608,7 @@ def replace_equal():
             builder.emplace_parameter<ParameterF64Instruction>(entry);
         constexpr StackLocation incoming(StackLocationKind::IncomingParameter,
                                          32);
-        constexpr StackLocation local(StackLocationKind::LocalOrTemporary, -8);
+        constexpr StackLocation local(StackLocationKind::FrameHeader, -8);
         builder.emplace_instruction<RegisterLoadStackInstruction>(entry,
                                                                   incoming, v1);
         AddF64Instruction add = builder.emplace_instruction<AddF64Instruction>(

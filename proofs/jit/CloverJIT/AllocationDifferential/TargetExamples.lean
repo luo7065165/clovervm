@@ -8,7 +8,7 @@ private def config : Config where
   registers
     | .gpr => ⟨[0, 1], 16, 17⟩
     | .simd => ⟨[16], 30, 31⟩
-  fixedCells := [⟨-8, 8⟩, ⟨0, 16⟩]
+  fixedCells := [⟨⟨.incomingParameter, -8⟩, 8⟩, ⟨⟨.incomingParameter, 0⟩, 16⟩]
 
 example : config.Valid := by decide
 example : TargetLaws (machine config) (scratch config) := targetLaws (by decide)
@@ -20,16 +20,23 @@ example : ¬ ClassConfig.Valid ⟨[], 16, 16⟩ := by decide
 
 -- Cell compatibility concerns only fixed requirements, even when lifetimes do not overlap.
 private def cells (offset : Int) : Config :=
-  { config with fixedCells := [⟨0, 16⟩, ⟨offset, 8⟩] }
+  { config with fixedCells := [⟨⟨.incomingParameter, 0⟩, 16⟩, ⟨⟨.incomingParameter, offset⟩, 8⟩] }
 
 private def fixedScan (offset : Int) : LiveRangeScan target :=
-  ⟨[⟨.simd128, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, 0⟩)⟩]⟩,
-    ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, offset⟩)⟩]⟩], []⟩
+  ⟨[⟨.simd128, [⟨1, .defn, .result ⟨0⟩, .fixedLocation (.stack ⟨0, ⟨.incomingParameter, 0⟩⟩)⟩]⟩,
+    ⟨.gpr64Raw, [⟨3, .defn, .result ⟨1⟩, .fixedLocation (.stack ⟨1, ⟨.incomingParameter, offset⟩⟩)⟩]⟩], []⟩
 
 example : (cells 8).Valid := by decide
 example : ¬ WellFormed (machine (cells 8)) (fixedScan 8) := by decide
 example : ¬ WellFormed (machine (cells 0)) (fixedScan 0) := by decide
 example : WellFormed (machine (cells 16)) (fixedScan 16) := by decide
+
+-- Same displacement, separate areas. A spill cannot be fixed even when listed.
+#guard !partialOverlap (.stack ⟨.incomingParameter, 32⟩ 16)
+  (.stack ⟨.outgoingCallArgument, 32⟩ 8)
+#guard Storage.stack ⟨.incomingParameter, 32⟩ 8 != .stack ⟨.outgoingCallArgument, 32⟩ 8
+#guard !(machine { config with fixedCells := [⟨⟨.spillSlot, -8⟩, 8⟩] }).validFixed
+  (ty := .gpr64Raw) (.stack ⟨0, ⟨.spillSlot, -8⟩⟩)
 
 -- The same number can be available in a different class. An ABI fixed
 -- register may also lie outside the ordinary allocation pool.
@@ -39,10 +46,10 @@ example : WellFormed (machine (cells 16)) (fixedScan 16) := by decide
 #guard (machine config).validFixed (ty := .gpr64Raw) (.reg 2)
 
 -- A slot can change register class while retaining its whole extent.
-#guard (machine config).validFixed (ty := .gpr64Raw) (.stack ⟨0, -8⟩)
-#guard (machine config).validFixed (ty := .simd64) (.stack ⟨0, -8⟩)
-#guard !(machine config).validFixed (ty := .gpr32Raw) (.stack ⟨0, -8⟩)
-#guard !(machine config).validFixed (ty := .gpr64Raw) (.stack ⟨0, 0⟩)
+#guard (machine config).validFixed (ty := .gpr64Raw) (.stack ⟨0, ⟨.incomingParameter, -8⟩⟩)
+#guard (machine config).validFixed (ty := .simd64) (.stack ⟨0, ⟨.incomingParameter, -8⟩⟩)
+#guard !(machine config).validFixed (ty := .gpr32Raw) (.stack ⟨0, ⟨.incomingParameter, -8⟩⟩)
+#guard !(machine config).validFixed (ty := .gpr64Raw) (.stack ⟨0, ⟨.incomingParameter, 0⟩⟩)
 
 private def bridge : Slice target .gpr64Tagged := ⟨0, 0, some 2, none⟩
 #guard bridge.accepts (machine config) [] (.physical (.reg 0))

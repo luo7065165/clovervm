@@ -284,12 +284,12 @@ namespace cl::jit
         ASSERT_TRUE(result);
         const auto &published = result.value();
         using Anchor = regalloc::OccurrenceAnchor;
-        EXPECT_TRUE(
-            published.occurrence_assignments.at(Anchor::result(value.id()))
-                .exactly_matches(incoming));
-        EXPECT_TRUE(published.occurrence_assignments
-                        .at(Anchor::operand(owner.id(), index))
-                        .exactly_matches(incoming));
+        EXPECT_EQ(
+            published.occurrence_assignments.at(Anchor::result(value.id())),
+            incoming);
+        EXPECT_EQ(published.occurrence_assignments.at(
+                      Anchor::operand(owner.id(), index)),
+                  incoming);
         EXPECT_EQ(0u, published.transfer_schedule.point_count());
         EXPECT_EQ(0u, published.managed_frame_spill_extent);
     }

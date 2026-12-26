@@ -57,10 +57,9 @@ value flow from the final partition without replaying the loop.
 ### Driver interface
 
 Both [entry points](../src/jit/regalloc/allocator.h) require an unchanged,
-published `MachineSSA` graph. Fixed stack cells must have nonnegative byte
-offsets from FP and must be identical or disjoint. The [spill region](#spill-slot-frame-layout)
-grows down from zero. The driver relies on the backend to keep these regions
-separate.
+published `MachineSSA` graph. Fixed cells must be identical or disjoint
+within each stack area. Only the allocator creates [spill slots](#spill-slot-frame-layout).
+The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 - `allocate_registers` returns `RegisterAllocation`. It owns the occurrence
   map and transfer schedule keyed by original graph IDs, and reports the
@@ -3036,7 +3035,7 @@ Map each used slot ID to one aligned byte extent of its size class.
 Distinct IDs receive disjoint extents outside the fixed frame regions.
 All slices assigned the same ID use the same offset. Legal placement
 ensures that their access widths equal the slot size. The target identifies
-stack accesses with equal offsets and widths as the same storage, so
+stack accesses with equal areas, offsets and widths as the same storage, so
 [`sameSlot`](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean) follows
 even across register classes. **Every spill and reload accesses the whole
 cell.** Frame layout may reserve additional space for alignment or offset
@@ -3083,8 +3082,8 @@ use the signed 32-bit [byte offset](../src/jit/physical_location.h) directly.
 The allocation type determines the access width. AArch64 currently uses
 eight-byte values. For a four-byte spill, the generic C++ layout reserves
 eight bytes of frame space and accesses the first four. The other four bytes are padding.
-The offset must fit the frame representation. The slot ID and stack kind
-play no part in physical storage identity.
+The offset must fit the frame representation. Storage identity uses the
+area, offset and width. The logical slot ID drops out after projection.
 
 **Every stack location, including a fixed location, denotes a whole cell.
 Distinct cells have disjoint physical extents.** A slice can occupy a

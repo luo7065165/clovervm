@@ -103,23 +103,24 @@ namespace cl::jit::regalloc
         EXPECT_TRUE(published.transfer_plan.edges.empty());
     }
 
-    TEST(JitAllocationPublication, StackAliasesNeedNoSplitOrEdgeTransfer)
+    TEST(JitAllocationPublication, DistinctAreasNeedSplitAndEdgeTransfers)
     {
-        const auto local =
-            PhysicalLocation::stack({StackLocationKind::LocalOrTemporary, -8});
-        const auto spill =
-            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+        const auto incoming =
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32});
+        const auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 32});
         const auto def = A::result(InstructionId(0));
         const auto argument = A::edge_argument(BlockEdgeId(0), 0);
         const auto parameter = A::result(InstructionId(1));
-        const auto problem = prepare(
-            {{{GPR64Tagged,
-               {{1, Def, def, fixed(local)}, {4, Use, argument, fixed(spill)}}},
-              {GPR64Tagged, {{7, Def, parameter, fixed(local)}}}},
-             {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}});
+        const auto problem =
+            prepare({{{GPR64Tagged,
+                       {{1, Def, def, fixed(incoming)},
+                        {4, Use, argument, fixed(outgoing)}}},
+                      {GPR64Tagged, {{7, Def, parameter, fixed(incoming)}}}},
+                     {{{LiveRangeId(0), 1}, {LiveRangeId(1), 0}}}});
         ASSERT_EQ(1u, problem.bundles.size());
-        auto state = initial_allocation_state(test::target, problem, -8);
-        // Force distinct slices even though all three locations alias.
+        auto state = initial_allocation_state(test::target, problem, 0);
+        // Force distinct slices at the split and edge boundaries.
         const SliceId parent = state.partition(BundleId(0)).slices.front();
         const auto parts =
             split(test::target, problem, state, parent, {2, std::nullopt});
@@ -128,16 +129,11 @@ namespace cl::jit::regalloc
                   assign(test::target, problem, uniform, state));
 
         const auto published = test::publish_and_check(problem, state);
-        EXPECT_TRUE(
-            published.occurrence_assignments.at(def).exactly_matches(local));
-        EXPECT_TRUE(
-            published.occurrence_assignments.at(argument).exactly_matches(
-                spill));
-        EXPECT_TRUE(
-            published.occurrence_assignments.at(parameter).exactly_matches(
-                local));
-        EXPECT_TRUE(published.transfer_plan.splits.empty());
-        EXPECT_TRUE(published.transfer_plan.edges.empty());
+        EXPECT_EQ(published.occurrence_assignments.at(def), incoming);
+        EXPECT_EQ(published.occurrence_assignments.at(argument), outgoing);
+        EXPECT_EQ(published.occurrence_assignments.at(parameter), incoming);
+        EXPECT_EQ(1u, published.transfer_plan.splits.size());
+        EXPECT_EQ(1u, published.transfer_plan.edges.size());
     }
 
     TEST(JitAllocationPublication, LoopBackedgeSwapsOverlappingRanges)

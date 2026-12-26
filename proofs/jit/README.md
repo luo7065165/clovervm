@@ -65,9 +65,9 @@ Early position, so the largest occurrence position is 2⁶⁴ − 3.
 - `target` gives the `gpr` and `simd` pools and a `fixed_cells` array.
   Each pool gives the ordered `allocatable` register numbers and two
   distinct reserved numbers, `saved` and `temporary`. Numbers range from
-  0 to 63. Each fixed cell has a signed `byte_offset` and a `size` of 4,
-  8 or 16 bytes. The table resolves fixture indices and reserves space for
-  frame layout. Only cells referenced by fixed occurrences participate in
+  0 to 63. Each fixed cell has a `kind` (`frame_header`, `incoming_parameter`
+  or `outgoing_call_argument`), a signed `byte_offset` and a `size` of 4, 8 or
+  16 bytes. Only the allocator creates spills. Only cells referenced by fixed occurrences participate in
   `WellFormed`. Those extents must be identical or disjoint regardless of timing.
 - `frequencies` is a nonempty array of `[start, frequency]` pairs.
   Starts are strictly increasing even positions beginning at zero.
@@ -179,7 +179,7 @@ An unknown bundle, invalid location spelling or wrong allocation type
 prevents decoding. The CLI fails without emitting any partial result.
 
 Both decoders require 32 bytes of signed 32-bit displacement space per
-explicit action below the lower of zero and the lowest declared cell offset.
+explicit action below zero, independent of fixed cell offsets.
 This conservative bound covers one 16-byte spill and up to 15 bytes of
 alignment padding, even if every action creates a fresh slot.
 
@@ -300,7 +300,7 @@ the expected fixture layout error when a used spill cannot be published.
 The harness compares bounds, split points, coverage, requirement, first
 incompatible occurrence, splittability, eviction rank, weight and location.
 Touching intervals remain distinct. Fixed stack requirements compare by
-byte offset and width because different fixture indices can name the same
+area, byte offset and width because different fixture indices can name the same
 cell. The C++ runner checks the occurrence-to-interval index against the definition
 order. It also resolves both endpoints of every translated connection
 and checks their anchors against the scan. A translation failure is a
@@ -370,10 +370,9 @@ the Lean publication before JSON serialization.
 ### Allocator fixture frame layout
 
 The [fixture layout](CloverJIT/AllocationDifferential/FrameLayout.lean)
-projects eight-byte spills for publication. Take the greatest exclusive
-end of the declared fixed cells or zero, whichever is larger. Round up to
-a multiple of eight to obtain the spill base. Slot `i` starts at
-`base + 8 * i` and has fixture index `fixed_cells.length + i`.
+projects eight-byte spills into the allocator-owned spill area. Slot `i`
+starts at `-8 * (i + 1)` and has fixture index `fixed_cells.length + i`.
+Fixed cells in other areas cannot displace it.
 
 The executable `EightByteSpills` check applies to the spill slots used by
 the assignment. Fixed cells and register assignments retain their existing
@@ -458,7 +457,7 @@ The generic `Target` supplies typed accesses and their storage projections.
 The [AArch64 types](CloverJIT/AArch64.lean) and
 [fixture target](CloverJIT/MaterializerDifferential/Target.lean) illustrate
 the distinction. Register storage uses class and index. Stack storage uses
-byte offset and extent. Two slot indices can identify the same storage.
+area, byte offset and access width.
 
 - `ValidSequence` requires a legal incoming typing and compatible storage.
   Interfering program locations mentioned anywhere in the sequence must

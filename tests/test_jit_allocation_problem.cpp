@@ -218,5 +218,13 @@ namespace cl::jit::regalloc
         second.position = 1;
         EXPECT_TRUE(well_formed(target, scan));
         EXPECT_FALSE(feasible(target, scan));
+
+        second.requirement = LocationRequirement::fixed(PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, -8}));
+        EXPECT_TRUE(well_formed(target, scan));
+        EXPECT_TRUE(feasible(target, scan));
+        second.requirement = LocationRequirement::fixed(
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}));
+        EXPECT_FALSE(well_formed(target, scan));
     }
 }  // namespace cl::jit::regalloc

@@ -63,12 +63,14 @@ private def decodeClass (j : Json) : Decode ClassConfig := do
   return ⟨regs, ← register (← j.getObjVal? "saved"), ← register (← j.getObjVal? "temporary")⟩
 
 private def decodeCell (j : Json) : Decode StackCell := do
-  fields j ["byte_offset", "size"]
+  fields j ["kind", "byte_offset", "size"]
+  let area ← stackArea (← (← j.getObjVal? "kind").getStr?)
+  if area == .spillSlot then throw "fixed cell cannot be a spill slot"
   let offset ← (← j.getObjVal? "byte_offset").getInt?
   unless -(2^31) ≤ offset && offset < 2^31 do throw "byte_offset outside int32"
   let size ← uint64Field j "size"
   unless [4, 8, 16].contains size do throw "expected a 4, 8 or 16 byte fixed cell"
-  return ⟨offset, size⟩
+  return ⟨⟨area, offset⟩, size⟩
 
 private def decodeConfig (j : Json) : Decode Config := do
   fields j ["gpr", "simd", "fixed_cells"]
@@ -112,7 +114,7 @@ private def occurrence (cfg : Config) (t : AllocationType) (j : Json) :
     | "any_location_prefer_register" => pure (.anyLocation .preferRegister)
     | "any_register" => pure .anyRegister
     | name => do
-      let loc ← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name
+      let loc ← location (fun n => cfg.fixedCells[n]?.map StackCell.location) t name
       unless (machine cfg).validFixed loc do throw s!"invalid fixed location '{name}'"
       pure (.fixedLocation loc)
   let position ← uint64Field j "position"
@@ -164,7 +166,7 @@ def decodeProblem (j : Json) : Decode Problem := do
 private def placement (cfg : Config) (t : AllocationType) (j : Json) :
     Decode (Location target t) := do
   if let .str name := j then
-    return .physical (← location (fun n => cfg.fixedCells[n]?.map StackCell.byteOffset) t name)
+    return .physical (← location (fun n => cfg.fixedCells[n]?.map StackCell.location) t name)
   fields j ["spill", "size"]
   return .spill ⟨← uint64Field j "size", ← uint64Field j "spill"⟩
 

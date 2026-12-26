@@ -43,12 +43,12 @@ namespace cl::jit
             {
                 case StackLocationKind::IncomingParameter:
                     return "incoming_parameter";
-                case StackLocationKind::LocalOrTemporary:
-                    return "local_or_temporary";
-                case StackLocationKind::OutgoingCallArgument:
-                    return "outgoing_call_argument";
+                case StackLocationKind::FrameHeader:
+                    return "frame_header";
                 case StackLocationKind::SpillSlot:
                     return "spill_slot";
+                case StackLocationKind::OutgoingCallArgument:
+                    return "outgoing_call_argument";
             }
             fatal("invalid stack location kind in JIT dump");
         }
