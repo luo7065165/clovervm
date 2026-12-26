@@ -168,7 +168,6 @@ namespace cl
 
             ~TemporaryReg();
 
-            operator RegisterIndex() const { return reservation.semantic_reg; }
             RegisterIndex operator[](size_t index) const
             {
                 assert(index < n_regs);

@@ -51,11 +51,11 @@ namespace cl::jit
     {
         {
             CodeObjectBuilder::TemporaryReg t(code, 65);
-            code.emit_mov_smi(0, t + 64, 1).value();
-            code.emit_mov_smi(0, t + 64, 2).value();
-            code.emit_mov(0, t, t + 64).value();
-            code.emit_mov(0, t, t).value();
-            code.emit_ldar(0, t).value();
+            code.emit_mov_smi(0, t[64], 1).value();
+            code.emit_mov_smi(0, t[64], 2).value();
+            code.emit_mov(0, t[0], t[64]).value();
+            code.emit_mov(0, t[0], t[0]).value();
+            code.emit_ldar(0, t[0]).value();
             code.emit_return(0).value();
         }
         CodeObject *object = code.finalize().value();
@@ -78,7 +78,7 @@ namespace cl::jit
         // One local and 126 temporaries put the pair at fp[-128..-129].
         {
             CodeObjectBuilder::TemporaryReg t(code, 128);
-            code.emit_call_method_positional(0, t + 126, 0).value();
+            code.emit_call_method_positional(0, t[126], 0).value();
             code.emit_return(0).value();
         }
         CodeObject *object = code.finalize().value();
@@ -96,16 +96,16 @@ namespace cl::jit
         JumpTarget join(&code);
         {
             CodeObjectBuilder::TemporaryReg t(code, 2);
-            code.emit_mov_smi(0, t, 1).value();
-            code.emit_mov_smi(0, t + 1, 2).value();
+            code.emit_mov_smi(0, t[0], 1).value();
+            code.emit_mov_smi(0, t[1], 2).value();
             code.emit_lda_true(0).value();
             code.emit_jump_if_false(0, alternate).value();
-            code.emit_mov(0, t, t + 1).value();
+            code.emit_mov(0, t[0], t[1]).value();
             code.emit_jump(0, join).value();
             alternate.resolve().value();
             code.emit_lda_none(0).value();
             join.resolve().value();
-            code.emit_ldar(0, t).value();
+            code.emit_ldar(0, t[0]).value();
             code.emit_return(0).value();
         }
         CodeObject *object = code.finalize().value();
@@ -129,9 +129,9 @@ namespace cl::jit
         JumpTarget exit(&code);
         {
             CodeObjectBuilder::TemporaryReg t(code, 1);
-            code.emit_mov_smi(0, t, 1).value();
+            code.emit_mov_smi(0, t[0], 1).value();
             header.resolve().value();
-            code.emit_ldar(0, t).value();
+            code.emit_ldar(0, t[0]).value();
             code.emit_jump_if_false(0, exit).value();
             code.emit_loop_jump(0, header).value();
             exit.resolve().value();
@@ -156,26 +156,26 @@ namespace cl::jit
         JumpTarget inner_handler(&code);
         {
             CodeObjectBuilder::TemporaryReg t(code, 3);
-            code.emit_mov_smi(0, t, 1).value();
-            code.emit_mov_smi(0, t + 1, 2).value();
-            code.emit_mov_smi(0, t + 2, 3).value();
+            code.emit_mov_smi(0, t[0], 1).value();
+            code.emit_mov_smi(0, t[1], 2).value();
+            code.emit_mov_smi(0, t[2], 3).value();
             code.emit_jump(0, body).value();
             body.resolve().value();
-            code.emit_mov_smi(0, t + 2, 4).value();
+            code.emit_mov_smi(0, t[2], 4).value();
             ExceptionTableRangeBuilder outer(&code, outer_handler);
-            code.emit_mov_smi(0, t, 5).value();
+            code.emit_mov_smi(0, t[0], 5).value();
             ExceptionTableRangeBuilder inner(&code, inner_handler);
-            code.emit_mov_smi(0, t + 1, 6).value();
+            code.emit_mov_smi(0, t[1], 6).value();
             inner.close();
             code.emit_lda_true(0).value();
             outer.close();
             code.emit_return(0).value();
             outer_handler.resolve().value();
-            code.emit_ldar(0, t).value();
-            code.emit_ldar(0, t + 2).value();
+            code.emit_ldar(0, t[0]).value();
+            code.emit_ldar(0, t[2]).value();
             code.emit_return(0).value();
             inner_handler.resolve().value();
-            code.emit_ldar(0, t + 1).value();
+            code.emit_ldar(0, t[1]).value();
             code.emit_return(0).value();
         }
         CodeObject *object = code.finalize().value();

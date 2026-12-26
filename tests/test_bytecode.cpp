@@ -867,11 +867,11 @@ TEST(BytecodeInstruction,
         nullptr, name);
     {
         CodeObjectBuilder::TemporaryReg list_reg(builder);
-        builder.emit_create_list(0, list_reg, 0).value();
-        builder.emit_star(0, list_reg).value();
+        builder.emit_create_list(0, list_reg[0], 0).value();
+        builder.emit_star(0, list_reg[0]).value();
         builder.emit_lda_smi(0, 42).value();
-        builder.emit_list_append(0, list_reg).value();
-        builder.emit_list_to_tuple(0, list_reg).value();
+        builder.emit_list_append(0, list_reg[0]).value();
+        builder.emit_list_to_tuple(0, list_reg[0]).value();
         builder.emit_return(0).value();
     }
     CodeObject *code = builder.finalize().value();
@@ -920,17 +920,17 @@ TEST(BytecodeInstruction,
                 {
                     CodeObjectBuilder::TemporaryReg source(builder);
                     if((opcode == Bytecode::ToExactList) == exact)
-                        builder.emit_create_list(0, source, 0).value();
+                        builder.emit_create_list(0, source[0], 0).value();
                     else
-                        builder.emit_create_tuple(0, source, 0).value();
-                    builder.emit_star(0, source).value();
+                        builder.emit_create_tuple(0, source[0], 0).value();
+                    builder.emit_star(0, source[0]).value();
                     builder.emit_lda_smi(0, 42).value();
                     if(opcode == Bytecode::ToExactTuple)
-                        builder.emit_to_exact_tuple(0, source).value();
+                        builder.emit_to_exact_tuple(0, source[0]).value();
                     else
-                        builder.emit_to_exact_list(0, source).value();
+                        builder.emit_to_exact_list(0, source[0]).value();
                     if(return_source)
-                        builder.emit_ldar(0, source).value();
+                        builder.emit_ldar(0, source[0]).value();
                     builder.emit_return(0).value();
                 }
                 CodeObject *code = builder.finalize().value();
@@ -973,10 +973,10 @@ TEST(BytecodeInstruction,
         nullptr, name);
     {
         CodeObjectBuilder::TemporaryReg destination(builder);
-        builder.emit_create_list(0, destination, 0).value();
-        builder.emit_star(0, destination).value();
-        builder.emit_create_tuple(0, destination, 0).value();
-        builder.emit_list_extend(0, destination).value();
+        builder.emit_create_list(0, destination[0], 0).value();
+        builder.emit_star(0, destination[0]).value();
+        builder.emit_create_tuple(0, destination[0], 0).value();
+        builder.emit_list_extend(0, destination[0]).value();
         builder.emit_return(0).value();
     }
     CodeObject *code = builder.finalize().value();
@@ -1024,19 +1024,19 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     {
         CodeObjectBuilder::TemporaryReg regs(builder, 7);
         builder.emit_lda_none(0).value();
-        builder.emit_star(0, regs).value();
+        builder.emit_star(0, regs[0]).value();
         builder.emit_lda_constant(0, source_idx).value();
-        builder.emit_build_call_keywords(0, regs, regs + 1).value();
+        builder.emit_build_call_keywords(0, regs[0], regs[1]).value();
         builder.emit_lda_smi(0, 0).value();
-        builder.emit_star(0, regs + 2).value();
-        builder.emit_dict_next_entry(0, regs + 1, regs + 2, regs + 3).value();
+        builder.emit_star(0, regs[2]).value();
+        builder.emit_dict_next_entry(0, regs[1], regs[2], regs[3]).value();
         builder
-            .emit_dict_try_string_keyed_insert_if_absent(0, regs + 1, regs + 3,
-                                                         regs + 4, regs + 6)
+            .emit_dict_try_string_keyed_insert_if_absent(0, regs[1], regs[3],
+                                                         regs[4], regs[6])
             .value();
         builder.emit_lda_constant(0, empty_idx).value();
-        builder.emit_merge_call_keywords(0, regs, regs + 1).value();
-        builder.emit_add_call_keyword(0, regs, regs + 1, new_key, regs + 4)
+        builder.emit_merge_call_keywords(0, regs[0], regs[1]).value();
+        builder.emit_add_call_keyword(0, regs[0], regs[1], new_key, regs[4])
             .value();
         builder.emit_return(0).value();
     }
@@ -1084,24 +1084,24 @@ TEST(BytecodeBuilder, method_call_reservation_aligns_receiver_slot)
         nullptr, name);
 
     auto check_reservation = [&] {
-        uint32_t first_free;
+        RegisterIndex first_free;
         {
             CodeObjectBuilder::TemporaryReg probe(builder);
-            first_free = probe;
+            first_free = probe[0];
         }
         bool needs_padding = builder.is_call_frame_aligned_register(first_free);
         {
             CodeObjectBuilder::TemporaryReg span(
                 builder, 3, RegisterAlignment::MethodCallFrame);
-            uint32_t callable = span;
-            EXPECT_EQ(first_free + uint32_t(needs_padding), callable);
+            RegisterIndex callable = span[0];
+            EXPECT_EQ(first_free + int32_t(needs_padding), callable);
             EXPECT_FALSE(builder.is_call_frame_aligned_register(callable));
             EXPECT_TRUE(builder.is_call_frame_aligned_register(callable + 1));
             CodeObjectBuilder::TemporaryReg next(builder);
-            EXPECT_EQ(callable + 3, uint32_t(next));
+            EXPECT_EQ(callable + 3, next[0]);
         }
         CodeObjectBuilder::TemporaryReg restored(builder);
-        EXPECT_EQ(first_free, uint32_t(restored));
+        EXPECT_EQ(first_free, restored[0]);
     };
     check_reservation();
     {

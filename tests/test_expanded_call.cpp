@@ -293,7 +293,7 @@ namespace
             {
                 CodeObjectBuilder::TemporaryReg outgoing(
                     code, 1, RegisterAlignment::CallFrame);
-                ASSERT_TRUE(code.emit_call_expanded(0, 0, 1, outgoing));
+                ASSERT_TRUE(code.emit_call_expanded(0, 0, 1, outgoing[0]));
             }
             ASSERT_TRUE(code.emit_return(0));
             auto function = code.finalize_immortal_function(&context.vm());
@@ -378,11 +378,11 @@ namespace
                 CodeObjectBuilder::TemporaryReg pair(code, 2);
                 CodeObjectBuilder::TemporaryReg outgoing(
                     code, 1, RegisterAlignment::CallFrame);
-                pair_reg = pair;
-                outgoing_reg = outgoing;
-                ASSERT_TRUE(code.emit_load_method(0, 0, method, pair));
+                pair_reg = pair[0];
+                outgoing_reg = outgoing[0];
+                ASSERT_TRUE(code.emit_load_method(0, 0, method, pair[0]));
                 auto emitted =
-                    code.emit_call_method_expanded(0, pair, 1, outgoing);
+                    code.emit_call_method_expanded(0, pair[0], 1, outgoing[0]);
                 ASSERT_FALSE(emitted.has_exception());
                 call_pc = emitted.value();
             }
