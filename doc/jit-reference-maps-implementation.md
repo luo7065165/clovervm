@@ -275,8 +275,6 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 - [x] Apply the common mapped-call register reservations to both families.
   Use Early `x0`–`x7` for ordinary arguments, Early `x20` only for the
   closure and Late `x0` for the result. Clobber `x20` and `x24` Late.
-  Return `UnsupportedManagedCallArity` for more than eight ordinary
-  arguments until step 10.
 
 ### 9d. Test managed call boundaries
 
@@ -303,10 +301,10 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 10c. Constrain outgoing arguments and clobbers
 
-- [ ] For zero-based `i >= 8`, use Early `OutgoingCallArgument(8 * (i - 8))`
+- [x] For zero-based `i >= 8`, use Early `OutgoingCallArgument(8 * (i - 8))`
   in the caller. Remove the temporary managed call arity restriction.
   Check the nonzero reservation on the allocated CFG for mixed arities.
-- [ ] Reserve every outgoing argument cell with a Late clobber at each
+- [x] Reserve every outgoing argument cell with a Late clobber at each
   mapped call, including native calls and managed calls with no overflow.
   Exclude alignment padding. Polls preserve the entire outgoing area.
 

@@ -76,6 +76,18 @@ namespace cl::jit
                               found->type);
                 }
             }
+            for(uint32_t slot = 0; slot < constraints.outgoing_argument_slots();
+                ++slot)
+            {
+                ++expected;
+                const auto location = PhysicalLocation::stack(
+                    {StackLocationKind::OutgoingCallArgument,
+                     static_cast<int32_t>(8 * slot)});
+                auto found =
+                    std::ranges::find(clobbers, location, &Clobber::location);
+                ASSERT_NE(clobbers.end(), found);
+                EXPECT_EQ(AllocationType::GPR64Tagged, found->type);
+            }
             EXPECT_EQ(expected, clobbers.size());
         }
 
@@ -447,11 +459,22 @@ namespace cl::jit
         TaggedValueRef closure(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::vector<TaggedValueRef> arguments;
-        for(int i = 0; i < 8; ++i)
+        for(int i = 0; i < 11; ++i)
             arguments.push_back(
                 emplace_constant(builder, entry, Value::from_smi(i)));
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
+        const auto handler =
+            erase_trusted_handler_target(trusted_unary_handler);
+        const auto unary = std::span(arguments).first<1>();
+        auto native =
+            builder.emplace_instruction<NativeCallWithRefMapInstruction>(
+                entry, unary, handler, builder.emplace_reference_map());
+        auto non_collecting =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
+                entry, unary, handler);
         std::vector<Instruction> calls;
-        for(size_t arity: {0u, 1u, 8u})
+        for(size_t arity: {0u, 1u, 8u, 9u, 11u, 10u})
         {
             auto args = std::span(arguments).first(arity);
             calls.push_back(
@@ -468,7 +491,15 @@ namespace cl::jit
         auto result = make_aarch64_allocation_constraints(graph);
         ASSERT_TRUE(result);
         const auto &constraints = result.value();
-        EXPECT_EQ(0u, constraints.outgoing_argument_slots());
+        EXPECT_EQ(3u, constraints.outgoing_argument_slots());
+        const auto *mapped = find_override(constraints, native);
+        ASSERT_NE(nullptr, mapped);
+        expect_mapped_call_boundary(constraints, *mapped);
+        const auto *platform = find_override(constraints, non_collecting);
+        ASSERT_NE(nullptr, platform);
+        expect_call_clobbers(*platform);
+        const auto *poll_constraints = find_override(constraints, poll);
+        EXPECT_TRUE(!poll_constraints || poll_constraints->clobbers().empty());
         ASSERT_TRUE(regalloc::scan_live_ranges(graph, constraints));
         for(Instruction call: calls)
         {
@@ -479,7 +510,7 @@ namespace cl::jit
             ASSERT_EQ(call.operand_count(), inputs.size());
             const bool has_closure =
                 call.kind() == InstructionKind::ManagedClosureCallWithRefMap;
-            uint8_t argument_register = 0;
+            const size_t first = has_closure ? 1 : 0;
             for(size_t i = 0; i < inputs.size(); ++i)
             {
                 const auto &input = inputs[i];
@@ -487,10 +518,18 @@ namespace cl::jit
                 EXPECT_EQ(AccessTiming::Early, input.timing);
                 ASSERT_EQ(LocationRequirement::Kind::FixedLocation,
                           input.requirement.kind());
-                const PhysicalRegister expected =
-                    has_closure && i == 0 ? x(20) : x(argument_register++);
-                EXPECT_EQ(PhysicalLocation::reg(expected),
-                          input.requirement.fixed_location());
+                const auto location = input.requirement.fixed_location();
+                if(i < first)
+                    EXPECT_EQ(PhysicalLocation::reg(x(20)), location);
+                else if(i - first < 8)
+                    EXPECT_EQ(PhysicalLocation::reg(
+                                  x(static_cast<uint8_t>(i - first))),
+                              location);
+                else
+                    EXPECT_EQ(PhysicalLocation::stack(
+                                  {StackLocationKind::OutgoingCallArgument,
+                                   static_cast<int32_t>(8 * (i - first - 8))}),
+                              location);
             }
             expect_mapped_call_boundary(constraints, *boundary);
         }

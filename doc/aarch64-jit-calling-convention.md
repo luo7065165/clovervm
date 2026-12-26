@@ -161,9 +161,9 @@ managed previous fp     -> AnyLocation
 
 Ordinary arguments are Early uses. Only a closure call has an additional
 Early input in `x20` for the closure tuple. Both families define their
-result Late in `x0`. Until stack arguments are implemented, constraint
-construction returns `UnsupportedManagedCallArity` when there are more
-than eight ordinary arguments. The closure does not count toward this limit.
+result Late in `x0`. The closure consumes no ordinary argument slot.
+Machine IR supports stack arguments for both managed call families.
+Interpreter entry remains limited to eight parameters.
 
 For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.
@@ -182,7 +182,10 @@ are backend scratch; `x18` is platform-reserved; `x21` and `x25` are fixed JIT
 context; and `x29`, `x30`, and `sp` keep their architectural roles.
 
 Mapped calls reserve every allocatable register at Late, including the
-fixed result in `x0`. The backend supplies the [outgoing area clobbers](jit-reference-maps.md#outgoing-argument-locations).
+fixed result in `x0`. Every mapped call also clobbers the entire
+[outgoing argument area](jit-reference-maps.md#outgoing-argument-locations)
+at Late, including slots used only by larger calls. Alignment padding is
+excluded. Polls and non-collecting native calls preserve the area.
 The generic materializer schedules register shuffles and overflow stores.
 The return constraints on `x22` and `x24` above describe interpreter
 continuations. A direct compiled call takes no fixed `x24` input.

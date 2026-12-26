@@ -4046,33 +4046,60 @@ def replace_equal():
                       lowered, lowered.side_exit_arguments_operand_index));
     }
 
-    TEST(AArch64Execution, RejectsManagedCallsWithNineOrdinaryArguments)
+    TEST(AArch64Execution, ManagedCallsShareTheLargestOutgoingReservation)
     {
         StackHeapRoot<JitCodeObject> target =
             test_support::make_compiled_target(test::compiler_thread());
-        for(auto kind:
-            {InstructionKind::ManagedCall, InstructionKind::ManagedClosureCall})
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef input(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto first = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::vector<TaggedValueRef>(9, input), target.get(),
+            BytecodePCOffset{7});
+        TaggedValueRef result(first);
+        auto second =
+            builder.emplace_instruction<ManagedClosureCallInstruction>(
+                entry, result, std::vector<TaggedValueRef>(11, result),
+                target.get(), BytecodePCOffset{13});
+        auto last = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
+            target.get(), BytecodePCOffset{19});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(last));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        // Neither the closure nor the alignment padding is an outgoing slot.
+        EXPECT_EQ(3u, output.outgoing_argument_slots);
+        const auto &machine = *output.graph;
+        constexpr std::array<uint32_t, 3> overflow = {1, 3, 2};
+        size_t index = 0;
+        for(Instruction call: machine.normal_entry_block()->instructions())
         {
-            CompilationSession session{test::compiler_thread()};
-            auto builder = GraphBuilder::core(session);
-            Block *entry = builder.emplace_block();
-            TaggedValueRef input(
-                builder.emplace_parameter<ParameterInstruction>(entry));
-            std::vector<TaggedValueRef> args(9, input);
-            if(kind == InstructionKind::ManagedCall)
-                builder.emplace_instruction<ManagedCallInstruction>(
-                    entry, args, target.get(), BytecodePCOffset{7});
-            else
-                builder.emplace_instruction<ManagedClosureCallInstruction>(
-                    entry, input, args, target.get(), BytecodePCOffset{7});
-            builder.emplace_instruction<BareReturnInstruction>(entry, input);
-            auto *graph = builder.finalize();
-            ASSERT_TRUE(optimize_core_ir(session, *graph));
-            auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
-            ASSERT_FALSE(allocation);
-            EXPECT_EQ(RegisterAllocationError::UnsupportedManagedCallArity,
-                      std::get<RegisterAllocationError>(allocation.error()));
+            if(!call.has_reference_map())
+                continue;
+            ASSERT_LT(index, overflow.size());
+            const bool closure = index == 1;
+            ASSERT_EQ(closure ? InstructionKind::ManagedClosureCallWithRefMap
+                              : InstructionKind::ManagedCallWithRefMap,
+                      call.kind());
+            const uint32_t first_stack_operand = closure ? 9 : 8;
+            ASSERT_EQ(first_stack_operand + overflow[index],
+                      call.operand_count());
+            for(uint32_t slot = 0; slot < overflow[index]; ++slot)
+                EXPECT_EQ(
+                    PhysicalLocation::stack(
+                        {StackLocationKind::OutgoingCallArgument,
+                         static_cast<int32_t>(8 * slot)}),
+                    output.assignments.input(call, first_stack_operand + slot));
+            EXPECT_TRUE(machine.reference_map(call.reference_map_id()).empty());
+            ++index;
         }
+        EXPECT_EQ(overflow.size(), index);
     }
 
     TEST(AArch64Execution, MappedNativeCallArgumentRegisterLimit)

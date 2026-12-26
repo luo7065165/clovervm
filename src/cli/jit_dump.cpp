@@ -84,9 +84,6 @@ namespace
                             UnsupportedNativeCallArity:
                             return "UnsupportedNativeCallArity";
                         case cl::jit::RegisterAllocationError::
-                            UnsupportedManagedCallArity:
-                            return "UnsupportedManagedCallArity";
-                        case cl::jit::RegisterAllocationError::
                             UnsatisfiableRegisterConstraints:
                             return "UnsatisfiableRegisterConstraints";
                     }

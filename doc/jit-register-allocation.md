@@ -79,9 +79,8 @@ The backend ensures that distinct areas occupy disjoint memory in each frame.
   The count excludes alignment padding and is separate from the spill extent.
 
 The [driver errors](../src/jit/register_allocation_error.h) distinguish
-unsupported arities (`UnsupportedEntryArity`, `UnsupportedNativeCallArity`
-and `UnsupportedManagedCallArity`), an unsupported scan
-(`UnsupportedSnapshotConsumer`),
+unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
+an unsupported scan (`UnsupportedSnapshotConsumer`),
 a blocked assignment (`UnsatisfiableRegisterConstraints`) and exhaustion
 of the signed byte-offset representation (`FrameOffsetOverflow`).
 
