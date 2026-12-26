@@ -348,6 +348,21 @@ namespace cl::jit
                             context.emplace_reference_map()));
                 }
 
+                if(instruction.kind() == InstructionKind::NativeCall)
+                {
+                    auto call = instruction.as<NativeCallInstruction>();
+                    const auto inputs = call.arguments();
+                    std::vector<TaggedValueRef> arguments;
+                    arguments.reserve(inputs.size());
+                    for(size_t i = 0; i < inputs.size(); ++i)
+                        arguments.push_back(inputs[i]);
+                    return RewriteResult::replace(
+                        context
+                            .make_instruction<NativeCallWithRefMapInstruction>(
+                                arguments, call.target(),
+                                context.emplace_reference_map()));
+                }
+
                 auto found = plan_by_owner_.find(instruction.id());
                 if(found == plan_by_owner_.end())
                 {

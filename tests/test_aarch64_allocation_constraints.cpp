@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <span>
 
@@ -360,6 +361,58 @@ namespace cl::jit
 
             expect_call_clobbers(*call);
         }
+    }
+
+    TEST(AArch64AllocationConstraints, MappedNativeCallReservesEveryRegister)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{TaggedValueRef(value)};
+        auto call =
+            builder.emplace_instruction<NativeCallWithRefMapInstruction>(
+                entry, args,
+                erase_trusted_handler_target(trusted_unary_handler),
+                builder.emplace_reference_map());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        const auto &graph = *builder.finalize();
+        auto result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(result);
+        const auto &constraints = result.value();
+        ASSERT_TRUE(regalloc::scan_live_ranges(graph, constraints));
+        const auto *boundary = find_override(constraints, call);
+        ASSERT_NE(nullptr, boundary);
+        ASSERT_EQ(1u, boundary->input_overrides().size());
+        const auto &argument = boundary->input_overrides().front();
+        EXPECT_EQ(AccessTiming::Early, argument.timing);
+        EXPECT_EQ(PhysicalLocation::reg(x(1)),
+                  argument.requirement.fixed_location());
+        ASSERT_TRUE(boundary->result_override());
+        EXPECT_EQ(AccessTiming::Late, boundary->result_override()->timing);
+        EXPECT_EQ(PhysicalLocation::reg(x(0)),
+                  boundary->result_override()->requirement.fixed_location());
+
+        const auto &clobbers = boundary->clobbers();
+        size_t expected = 0;
+        for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
+        {
+            for(PhysicalRegister reg:
+                constraints.target().register_class(cls).allocation_order())
+            {
+                if(reg == x(0))
+                    continue;
+                ++expected;
+                auto found = std::ranges::find(
+                    clobbers, PhysicalLocation::reg(reg), &Clobber::location);
+                ASSERT_NE(clobbers.end(), found);
+                EXPECT_EQ(cls == RegisterClass::GPR ? AllocationType::GPR64Raw
+                                                    : AllocationType::SIMD64,
+                          found->type);
+            }
+        }
+        EXPECT_EQ(expected, clobbers.size());
     }
 
     TEST(AArch64AllocationConstraints, ConstrainsBoxF64StubBoundary)

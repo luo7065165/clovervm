@@ -4,6 +4,7 @@
 #include "jit/graph_builder.h"
 #include "jit/machine_ssa_lowering_internal.h"
 #include "object_model/validity_cell.h"
+#include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -43,6 +44,50 @@ namespace cl::jit
         ASSERT_TRUE(guard.has_side_exit());
         EXPECT_EQ(SideExitRegionId(17), guard.side_exit_region());
         EXPECT_TRUE(guard.side_exit_arguments().empty());
+    }
+
+    TEST(JitMachineSSALowering, NativeCallGetsItsOwnMapAndRewritesResultUses)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollInstruction>(entry);
+        const auto target = erase_trusted_handler_target(
+            +[](ThreadState *, Value first, Value) { return first; });
+        std::array args{TaggedValueRef(b), TaggedValueRef(a)};
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
+            entry, args, target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        EXPECT_TRUE(call.may_enter_safepoint());
+        EXPECT_FALSE(call.has_reference_map());
+        EXPECT_EQ(EffectProfile::MachineState,
+                  NativeCallInstruction::MustEffects);
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(3u, entry->instructions().size());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        EXPECT_EQ(ReferenceMapId(0),
+                  entry->instruction_at(0).reference_map_id());
+        ASSERT_EQ(InstructionKind::NativeCallWithRefMap,
+                  entry->instruction_at(1).kind());
+        auto lowered =
+            entry->instruction_at(1).as<NativeCallWithRefMapInstruction>();
+        EXPECT_EQ(ReferenceMapId(1), lowered.reference_map_id());
+        EXPECT_TRUE(graph->reference_map(lowered.reference_map_id()).empty());
+        EXPECT_EQ(NativeCallInstruction::MustEffects,
+                  NativeCallWithRefMapInstruction::MustEffects);
+        EXPECT_EQ(NativeCallInstruction::MayEffects,
+                  NativeCallWithRefMapInstruction::MayEffects);
+        EXPECT_EQ(target, lowered.target());
+        ASSERT_EQ(2u, lowered.arguments().size());
+        EXPECT_EQ(b.id(), lowered.arguments()[0].instruction_id());
+        EXPECT_EQ(a.id(), lowered.arguments()[1].instruction_id());
+        auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
+        EXPECT_EQ(lowered.id(), ret.return_value().instruction_id());
     }
 
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)

@@ -1508,6 +1508,10 @@ namespace cl::jit
     (InstructionEffectBounds{EffectProfile::must_effects,                      \
                              EffectProfile::may_first |                        \
                                  EffectProfile::may_second})
+#define CL_JIT_EFFECT_BOUNDS_MAY_THREE(must_effects, first, second, third) \
+    (InstructionEffectBounds{EffectProfile::must_effects, \
+                             EffectProfile::first | EffectProfile::second | \
+                                 EffectProfile::third})
 #define CL_JIT_EXACT_EFFECTS_TWO(first, second)                                 \
     (InstructionEffectBounds{EffectProfile::first | EffectProfile::second,     \
                              EffectProfile::first | EffectProfile::second})
@@ -1935,6 +1939,7 @@ namespace cl::jit
 #undef CL_JIT_DECLARE_SINGLETON_IDENTITY
 #undef CL_JIT_EXACT_EFFECTS_THREE
 #undef CL_JIT_EXACT_EFFECTS_TWO
+#undef CL_JIT_EFFECT_BOUNDS_MAY_THREE
 #undef CL_JIT_EFFECT_BOUNDS_MAY_TWO
 #undef CL_JIT_EFFECT_BOUNDS
 #undef CL_JIT_RESULT

@@ -431,18 +431,33 @@ CL_JIT_INSTRUCTION(RestoreLinkRegisterFromFrame,
 #undef CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES
 #undef CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS
 
-#define CL_JIT_NoSafepointCall_OPERANDS(fixed, variadic, snapshot_values)    \
+#define CL_JIT_NativeCall_OPERANDS(fixed, variadic, program_values)           \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_NoSafepointCall_ATTRIBUTES(attribute)                         \
+#define CL_JIT_NativeCall_ATTRIBUTES(attribute)                               \
     attribute(target, TrustedHandlerTarget)
+#define CL_JIT_NativeCallWithRefMap_ATTRIBUTES(attribute)                     \
+    CL_JIT_NativeCall_ATTRIBUTES(attribute)                                   \
+    attribute(reference_map_id, ReferenceMapId)
+CL_JIT_INSTRUCTION(NativeCall, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
+                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NativeCall_OPERANDS, CL_JIT_NativeCall_ATTRIBUTES)
+CL_JIT_INSTRUCTION(NativeCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
+                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NativeCall_OPERANDS,
+                   CL_JIT_NativeCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_NativeCallWithRefMap_ATTRIBUTES
 CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState,
                                                 CallPython),
-                   CL_JIT_NoSafepointCall_OPERANDS,
-                   CL_JIT_NoSafepointCall_ATTRIBUTES)
-#undef CL_JIT_NoSafepointCall_ATTRIBUTES
-#undef CL_JIT_NoSafepointCall_OPERANDS
+                   CL_JIT_NativeCall_OPERANDS,
+                   CL_JIT_NativeCall_ATTRIBUTES)
+#undef CL_JIT_NativeCall_ATTRIBUTES
+#undef CL_JIT_NativeCall_OPERANDS
 
 #define CL_JIT_PythonCall_OPERANDS(fixed, variadic, snapshot_values)          \
     fixed(callable, ProgramValue, TaggedValue)                                 \

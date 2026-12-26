@@ -220,13 +220,16 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 8c. Lower collecting native calls
 
-- [ ] Lower Core `NativeCall` to `NativeCallWithRefMap` with a fresh ID.
+- [x] Lower Core `NativeCall` to `NativeCallWithRefMap` with a fresh ID.
   Keep the target, explicit tagged arguments and tagged result. Preserve
   `MachineState` for both families. Only the collecting family gets a map.
-- [ ] Implement the common mapped-call rule. Reserve all allocatable
+- [x] Implement the common mapped-call rule. Reserve all allocatable
   registers Late, omitting the fixed result from explicit clobbers.
   Require stack-only call maps.
   Preserve platform clobbers for non-collecting calls.
+- [x] Check lowering alongside a poll, result use rewriting and the
+  complete AArch64 clobber set. Verify that a live caller argument spills
+  across a mapped call with an unused result and emission stays disabled.
 
 ### 8d. Test native call boundaries
 

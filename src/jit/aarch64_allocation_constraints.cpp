@@ -153,14 +153,31 @@ namespace cl::jit
                                                     std::move(input_overrides));
         }
 
-        std::vector<Clobber> aarch64_aapcs_call_clobbers()
+        constexpr bool is_preserved_gpr(PhysicalRegister reg)
+        {
+            return reg.number() >= 19 && reg.number() <= 28;
+        }
+
+        enum class CallBoundary
+        {
+            Platform,
+            Mapped
+        };
+
+        std::vector<Clobber> call_clobbers(CallBoundary boundary)
         {
             std::vector<Clobber> result;
-            result.reserve(15 + SIMDAllocationOrder.size());
-            for(uint8_t number = 1; number <= 15; ++number)
+            result.reserve(GPRAllocationOrder.size() - 1 +
+                           SIMDAllocationOrder.size());
+            for(PhysicalRegister reg: GPRAllocationOrder)
             {
-                result.push_back({PhysicalLocation::reg(gpr(number)),
-                                  AllocationType::GPR64Raw});
+                // The fixed Late result already reserves x0.
+                if(reg == gpr(0))
+                    continue;
+                if(boundary == CallBoundary::Platform && is_preserved_gpr(reg))
+                    continue;
+                result.push_back(
+                    {PhysicalLocation::reg(reg), AllocationType::GPR64Raw});
             }
             for(PhysicalRegister reg: SIMDAllocationOrder)
             {
@@ -170,16 +187,19 @@ namespace cl::jit
             return result;
         }
 
-        InstructionAllocationConstraints no_safepoint_call_constraints(
-            NoSafepointCallInstruction instruction,
+        InstructionAllocationConstraints native_call_constraints(
+            Instruction instruction,
             std::vector<ProgramValueUseConstraint> input_overrides)
         {
-            for(uint32_t index = 0; index < instruction.arguments().size();
+            static_assert(NoSafepointCallInstruction::arguments_operand_index ==
+                          0);
+            static_assert(
+                NativeCallWithRefMapInstruction::arguments_operand_index == 0);
+            for(uint32_t index = 0; index < instruction.operand_count();
                 ++index)
             {
                 input_overrides.emplace_back(
-                    NoSafepointCallInstruction::arguments_operand_index + index,
-                    AccessTiming::Early,
+                    index, AccessTiming::Early,
                     LocationRequirement::fixed(PhysicalLocation::reg(
                         gpr(static_cast<uint8_t>(index + 1)))));
             }
@@ -188,7 +208,10 @@ namespace cl::jit
                 ResultConstraint{
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::reg(gpr(0)))},
-                {}, aarch64_aapcs_call_clobbers());
+                {},
+                call_clobbers(instruction.has_reference_map()
+                                  ? CallBoundary::Mapped
+                                  : CallBoundary::Platform));
         }
 
         InstructionAllocationConstraints
@@ -391,11 +414,12 @@ namespace cl::jit
                         break;
                     }
 
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_CASE(NoSafepointCall,
-                                                        call_instruction)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(NoSafepointCall)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        NativeCallWithRefMap)
                     {
                         // x0 carries the implicit ThreadState argument.
-                        if(call_instruction.arguments().size() >=
+                        if(instruction.operand_count() >=
                            PlatformIntegerArgumentRegisterCount)
                         {
                             return Result<AllocationConstraints,
@@ -403,8 +427,8 @@ namespace cl::jit
                                 error(RegisterAllocationError::
                                           UnsupportedNativeCallArity);
                         }
-                        overrides.push_back(no_safepoint_call_constraints(
-                            call_instruction, std::move(input_overrides)));
+                        overrides.push_back(native_call_constraints(
+                            instruction, std::move(input_overrides)));
                         break;
                     }
 
@@ -423,7 +447,7 @@ namespace cl::jit
 
         RegisterSet preserved_gprs;
         for(PhysicalRegister reg: GPRAllocationOrder)
-            if(reg.number() >= 19 && reg.number() <= 28)
+            if(is_preserved_gpr(reg))
                 preserved_gprs.insert(reg);
 
         AllocationTarget target(

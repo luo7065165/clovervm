@@ -3744,6 +3744,43 @@ def replace_equal():
         EXPECT_EQ(0xd65f03c0u, instruction_at(code, 2));
     }
 
+    TEST(AArch64Execution, MappedNativeCallSpillsLiveCallerRoot)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        std::array args{TaggedValueRef(value)};
+        auto target = erase_trusted_handler_target(
+            +[](ThreadState *, Value input) { return input; });
+        builder.emplace_instruction<NativeCallInstruction>(entry, args, target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        ASSERT_EQ(1u, machine.reference_map_count());
+        const auto roots = machine.reference_map(ReferenceMapId(0));
+        ASSERT_EQ(1u, roots.size());
+        ASSERT_FALSE(roots.front().is_register());
+        EXPECT_EQ(StackLocationKind::SpillSlot, roots.front().stack().kind());
+        EXPECT_EQ(InstructionKind::SaveLinkRegisterToFrame,
+                  entry->instruction_at(0).kind());
+        EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
+                  entry->instruction_at(1).kind());
+        EXPECT_EQ(InstructionKind::RestoreLinkRegisterFromFrame,
+                  entry->instruction_at(2).kind());
+
+        CodeCache cache;
+        auto emission = emit_aarch64_from_cfg(machine, output.assignments,
+                                              cache, no_side_exit_thunk());
+        ASSERT_FALSE(emission);
+        EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+    }
+
     TEST(AArch64Execution, NativeCallArgumentRegisterLimit)
     {
         test::VmTestContext context;
