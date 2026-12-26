@@ -2264,6 +2264,13 @@ that area's base. [Storage identity](../src/jit/transfer_storage.h) includes
 the area and the byte range determined by the offset and access width.
 Projection retains both area and offset for emission.
 
+Allocator-generated copies may read frame-header cells. After composition
+and move resolution, [`emit_copies`](../src/jit/cfg_materializer.cpp) calls
+`fatal` if a store still targets `FrameHeader`. This catches both split
+and edge stores while allowing identity transfers to disappear. Explicit
+[link-register saves](../src/jit/aarch64_link_register_preservation.cpp)
+use a separate instruction.
+
 The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
 guarantees identical or disjoint cells. Half-open lifetimes allow a
 parallel reload and store to reuse an entire cell across register classes.

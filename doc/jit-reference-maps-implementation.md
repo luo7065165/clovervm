@@ -5,23 +5,23 @@ The deliverable is a verified Machine graph built from optimized Core IR.
 Its dump shows the transfers, map ID and writable roots at every poll and
 collecting call. Existing executable JIT paths must keep working throughout.
 
-Each numbered step is an independently buildable change. Check off work as
-it lands. Record the implementing commit or commit range in the table once
-the code and focused tests are in place. The numbers give a suggested
-landing order. The prerequisites show which changes actually need one another.
+Each numbered step is an independently buildable change. Check off each item
+once implemented and verified, before handing it over for review.
+The numbers give a suggested landing order. The prerequisites show which
+changes actually need one another.
 
-| Step | Prerequisites | Commit |
-|---|---|---|
-| [1. Separate lowering from emission](#1-separate-lowering-from-emission) | None | `a82d96ed`, `344d8eb7` |
-| [2. Give stack areas distinct identities](#2-give-stack-areas-distinct-identities) | None | 2a `e0677466`, 2b pending |
-| [3. Support fixed stack clobbers](#3-support-fixed-stack-clobbers) | 2 | — |
-| [4. Compute reference maps during publication](#4-compute-reference-maps-during-publication) | 2 | — |
-| [5. Carry maps between graphs](#5-carry-maps-between-graphs) | 4 | — |
-| [6. Support polls in MachineSSA and Machine](#6-support-polls-in-machinessa-and-machine) | 5 | — |
-| [7. Lower Core polls](#7-lower-core-polls) | 1, 6 | — |
-| [8. Lower native calls](#8-lower-native-calls) | 7 | — |
-| [9. Lower managed calls with register arguments](#9-lower-managed-calls-with-register-arguments) | 8 | — |
-| [10. Support stack-passed managed arguments](#10-support-stack-passed-managed-arguments) | 3, 9 | — |
+| Step | Prerequisites |
+|---|---|
+| [1. Separate lowering from emission](#1-separate-lowering-from-emission) | None |
+| [2. Give stack areas distinct identities](#2-give-stack-areas-distinct-identities) | None |
+| [3. Support fixed stack clobbers](#3-support-fixed-stack-clobbers) | 2 |
+| [4. Compute reference maps during publication](#4-compute-reference-maps-during-publication) | 2 |
+| [5. Carry maps between graphs](#5-carry-maps-between-graphs) | 4 |
+| [6. Support polls in MachineSSA and Machine](#6-support-polls-in-machinessa-and-machine) | 5 |
+| [7. Lower Core polls](#7-lower-core-polls) | 1, 6 |
+| [8. Lower native calls](#8-lower-native-calls) | 7 |
+| [9. Lower managed calls with register arguments](#9-lower-managed-calls-with-register-arguments) | 8 |
+| [10. Support stack-passed managed arguments](#10-support-stack-passed-managed-arguments) | 3, 9 |
 
 Steps 4–7 build the map machinery from the consumer back to the producer.
 Step 8 introduces shared call constraints, error propagation and stack-only
@@ -70,10 +70,10 @@ ABI. Step 3 can land any time after step 2 and before step 10.
 
 ### 2b. Protect the frame header during materialization
 
-- [ ] In [`emit_copies`](../src/jit/cfg_materializer.cpp), call `fatal` on a
+- [x] In [`emit_copies`](../src/jit/cfg_materializer.cpp), call `fatal` on a
   resolved store into the header in Debug and Release. Allow header loads,
   eliminated identity copies and explicit backend link-register saves.
-- [ ] Force a mixed join and a split that would write a header field.
+- [x] Force a mixed join and a split that would write a header field.
   Verify both fault and a field-preserving join succeeds.
 
 ## 3. Support fixed stack clobbers

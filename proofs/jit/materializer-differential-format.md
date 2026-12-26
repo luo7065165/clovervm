@@ -301,6 +301,11 @@ with a signed 32-bit `byte_offset` from that area's base. Require unique
 within its area. Within one uninterrupted sequence all ranges in a given area
 must be identical or disjoint. The output preserves the slot index.
 
+The generator uses `frame_header` cells only as sources. The C++ runner
+uses the production [Machine IR materializer](../../src/jit/cfg_materializer.cpp),
+which treats any resolved store to a frame-header cell as a fatal compiler
+error. The generic Lean transfer model permits writes to any stack area.
+
 ### Transfer sequences
 
 Every `entry`, `before`, `exit` and `transfers` uses the same nesting.

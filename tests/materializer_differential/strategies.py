@@ -14,10 +14,11 @@ class Locations:
 
     registers: dict[str, list[str]]
     slots: range
+    writable: list[int]
     types: dict[int, str] = field(default_factory=dict)
 
     def fork(self):
-        return Locations(self.registers, self.slots, self.types.copy())
+        return Locations(self.registers, self.slots, self.writable, self.types.copy())
 
     def available(self, cls):
         return [i for i in self.slots if self.types.get(i, cls) == cls]
@@ -27,7 +28,7 @@ class Locations:
         return f"{cls}stack{index}"
 
     def arbitrary(self, draw, bound):
-        pool = self.registers["x"] + self.registers["d"] + list(self.slots)
+        pool = self.registers["x"] + self.registers["d"] + self.writable
         destinations = draw(st.lists(st.sampled_from(pool), unique=True, max_size=bound))
         phase = []
         # Bind reads immediately so all readers agree. Defer every write
@@ -46,8 +47,10 @@ class Locations:
     def targeted(self, draw, bound):
         cls = draw(st.sampled_from("xd"))
         other = "d" if cls == "x" else "x"
-        slots = self.available(cls)
-        pairs = [(a, b) for a in slots for b in self.available(other) if a != b]
+        # Targeted swaps and cycles can write either endpoint.
+        slots = [i for i in self.available(cls) if i in self.writable]
+        pairs = [(a, b) for a in slots for b in self.available(other)
+                 if a != b and b in self.writable]
         choices = ["cycle", "fanout"]
         if bound >= 4:
             choices.append("disjoint")
@@ -114,9 +117,11 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
     if slots and len(slots) < 6 and draw(st.booleans()):
         i = draw(st.integers(0, len(slots) - 1))
         base = slots[i]
-        pair = i, len(slots)
         kinds = [kind for kind in KINDS if kind != base["kind"]]
         slots.append({"kind": draw(st.sampled_from(kinds)), "byte_offset": base["byte_offset"]})
+        if base["kind"] != "frame_header" and slots[-1]["kind"] != "frame_header":
+            pair = i, len(slots) - 1
+    writable = [i for i, slot in enumerate(slots) if slot["kind"] != "frame_header"]
     ids = draw(st.lists(st.integers(0, 65535), min_size=1, max_size=max_blocks, unique=True))
     topology = []
     for block_id in ids:
@@ -124,7 +129,7 @@ def valid_fixtures(draw, *, max_blocks=5, max_body=4, max_phases=3, max_assignme
         topology.append((block_id, draw(st.integers(0, max_body)), targets))
 
     def fresh():
-        return Locations(registers, range(len(slots)))
+        return Locations(registers, range(len(slots)), writable)
 
     def sequence(locations):
         phases = []

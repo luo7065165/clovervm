@@ -1,5 +1,7 @@
 #include "jit/cfg_materializer.h"
 
+#include "runtime/fatal.h"
+
 #include <cassert>
 #include <utility>
 #include <variant>
@@ -112,6 +114,10 @@ namespace cl::jit::materializer_detail
             {
                 const materializer::StoreStack &store =
                     std::get<materializer::StoreStack>(copy.operation);
+                if(store.destination.kind() == StackLocationKind::FrameHeader)
+                {
+                    fatal("allocator-generated store into the frame header");
+                }
                 builder_.emplace_instruction<RegisterStoreStackInstruction>(
                     block, store.destination, resolve(store.source, scratch));
             }

@@ -45,6 +45,8 @@ class CampaignTests(unittest.TestCase):
                     self.assertEqual(dst[0], src[0])
                     self.assertEqual(types.setdefault(cell(src), src[0]), src[0])
                     key = cell(dst)
+                    if isinstance(key, int):
+                        self.assertNotEqual(fixture["stack_slots"][key]["kind"], "frame_header")
                     self.assertNotIn(key, writes)
                     writes[key] = dst[0]
                 types.update(writes)
@@ -82,7 +84,7 @@ class CampaignTests(unittest.TestCase):
         self.assertEqual(len(instructions), len(set(instructions)))
 
     def test_arm_classes_fork_after_exit(self):
-        common = Locations({"x": [], "d": []}, range(2))
+        common = Locations({"x": [], "d": []}, range(2), [0, 1])
         common.types[0] = "x"
         taken, other = common.fork(), common.fork()
         self.assertEqual(taken.available("d"), [1])

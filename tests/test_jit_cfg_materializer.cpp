@@ -216,7 +216,7 @@ namespace cl::jit
         auto *original = builder.finalize();
 
         auto a = PhysicalLocation::stack({StackLocationKind::SpillSlot, -56});
-        auto b = PhysicalLocation::stack({StackLocationKind::FrameHeader, -16});
+        auto b = PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const ParallelTransfer simd{move(v(1), v(2)), move(v(2), v(1))};
         const ParallelTransfer gpr{{AllocationType::GPR64Raw, b, a},
                                    {AllocationType::GPR64Raw, a, b}};
@@ -429,7 +429,7 @@ namespace cl::jit
         ControlFlowGraph *original = builder.finalize();
 
         const PhysicalLocation a =
-            PhysicalLocation::stack({StackLocationKind::FrameHeader, -8});
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
         const PhysicalLocation b =
             PhysicalLocation::stack({StackLocationKind::SpillSlot, -16});
         const ParallelTransfer incoming{
@@ -520,6 +520,93 @@ namespace cl::jit
         EXPECT_TRUE(helper->block_successor_edges()[0]->arguments().empty());
         const InstructionId jump = helper->instruction_ids().back();
         EXPECT_EQ(jump, output.overlay.original_id(jump));
+    }
+
+    TEST(JitCfgMaterializer, SplitMayLoadButCannotOverwriteFrameHeader)
+    {
+        CompilationSession session{test::compiler_thread()};
+        GraphBuilder builder(session, IRLevel::MachineSSA);
+        Block *entry = builder.emplace_block();
+        const auto code =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(code));
+        ControlFlowGraph *original = builder.finalize();
+
+        const auto header =
+            PhysicalLocation::stack({StackLocationKind::FrameHeader, 16});
+        const auto reg = PhysicalLocation::reg(x(0));
+        const ParallelTransfer store{
+            {AllocationType::GPR64Tagged, reg, header}};
+        Schedule schedule;
+        schedule.instructions[ret.id()] = {store};
+        EXPECT_DEATH(
+            (void)materialize_cfg(session, *original, schedule, scratch),
+            "allocator-generated store into the frame header");
+
+        // Copying the loaded value back composes to an identity on the header.
+        const ParallelTransfer load{{AllocationType::GPR64Tagged, header, reg}};
+        schedule.instructions[ret.id()] = {load, store};
+        const MaterializedCFG output =
+            materialize_cfg(session, *original, schedule, scratch);
+        const Block *block = output.graph->normal_entry_block();
+        ASSERT_EQ(2u, block->instructions().size());
+        expect_load(block->instruction_at(0), x(0), header.stack());
+        EXPECT_EQ(ret.id(), block->instruction_at(1).id());
+    }
+
+    TEST(JitCfgMaterializer, JoinMustPreserveCallerCodeInFrameHeader)
+    {
+        enum class Input
+        {
+            CallerCode,
+            OtherValue
+        };
+        auto materialize_join = [](Input input) {
+            CompilationSession session{test::compiler_thread()};
+            GraphBuilder builder(session, IRLevel::MachineSSA);
+            Block *entry = builder.emplace_block();
+            Block *join = builder.emplace_block();
+            const auto code =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            const auto other =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            const auto result =
+                builder.emplace_parameter<ParameterInstruction>(join);
+            const std::array code_args{ProgramValueRef(code)};
+            const std::array other_args{ProgramValueRef(other)};
+            BlockEdge *same = builder.make_block_edge(entry, join, code_args);
+            BlockEdge *second = builder.make_block_edge(
+                entry, join,
+                input == Input::CallerCode ? code_args : other_args);
+            builder.emplace_instruction<ConditionalBranchInstruction>(
+                entry, TaggedValueRef(other), same, second);
+            builder.emplace_instruction<BareReturnInstruction>(
+                join, TaggedValueRef(result));
+            ControlFlowGraph *original = builder.finalize();
+
+            const auto header =
+                PhysicalLocation::stack({StackLocationKind::FrameHeader, 16});
+            const auto spill =
+                PhysicalLocation::stack({StackLocationKind::SpillSlot, -8});
+            const ParallelTransfer identity{
+                {AllocationType::GPR64Tagged, header, header}};
+            const ParallelTransfer overwrite{
+                {AllocationType::GPR64Tagged, spill, header}};
+            Schedule schedule;
+            schedule.edges[same->id()] = {identity};
+            schedule.edges[second->id()] = {
+                input == Input::CallerCode ? identity : overwrite};
+            const MaterializedCFG output =
+                materialize_cfg(session, *original, schedule, scratch);
+            ASSERT_EQ(2u, output.graph->blocks().size());
+            const CfgVerificationResult verified = verify_cfg(*output.graph);
+            EXPECT_TRUE(verified.valid) << verified.message;
+        };
+
+        EXPECT_DEATH(materialize_join(Input::OtherValue),
+                     "allocator-generated store into the frame header");
+        materialize_join(Input::CallerCode);
     }
 
     TEST(JitCfgMaterializer, RejectsUnrepresentableMachineCopyWidths)
