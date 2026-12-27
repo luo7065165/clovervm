@@ -40,6 +40,7 @@ import CloverJIT.Allocation.Progress
 import CloverJIT.Allocation.Ownership
 import CloverJIT.Allocation.Loop
 import CloverJIT.Allocation.Termination
+import CloverJIT.Allocation.IndexBoundProofs
 import CloverJIT.Allocation.ReferenceStrategyProofs
 import CloverJIT.Allocation.LegalPlacements
 import CloverJIT.Allocation.Successors
@@ -755,6 +756,10 @@ import CloverJIT.AssemblyProofs
 /-- info: 'CloverJIT.Allocation.ValidPartition.slice_bound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.Allocation.ValidPartition.slice_bound
+
+/-- info: 'CloverJIT.Allocation.Assignment.Partitioned.indexBound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms CloverJIT.Allocation.Assignment.Partitioned.indexBound
 
 /-- info: 'CloverJIT.Allocation.Assignment.split_budget' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
