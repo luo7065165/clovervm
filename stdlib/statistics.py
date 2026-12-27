@@ -11,6 +11,7 @@ The number of intervals inherits the existing range/index conversion limits.
 Geometric mean streams logarithms with compensated summation and inherits
 platform log/exp accuracy and builtin numeric payload conversion limits.
 Unweighted fmean uses the builtin numeric conversions of math.fsum.
+Covariance makes two passes over sized inputs and uses a compensated dot product.
 Variance and standard deviation stream builtin numeric payloads with exact
 integer accumulation. A supplied center uses ordinary subtraction and
 multiplication before accumulation.
@@ -27,7 +28,8 @@ from math import exp as _exp, fsum as _fsum, log as _log
 __all__ = (
     "StatisticsError", "median", "median_low", "median_high", "median_grouped",
     "mode", "multimode",
-    "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev"
+    "quantiles", "fmean", "geometric_mean", "variance", "pvariance", "stdev", "pstdev",
+    "covariance",
 )
 
 
@@ -72,6 +74,85 @@ def fmean(data, weights=None):
     if count == 0:
         raise StatisticsError("fmean requires at least one data point")
     return total / count
+
+
+# The pass order is adapted from CPython's Lib/statistics.py at v3.14.10.
+# The float dot product is adapted from CPython's Modules/mathmodule.c at
+# 666c0840dcac9941fa41ec619fef8d45cd849a0b.
+# Copyright (c) Python Software Foundation.
+# The derived portions are licensed under the PSF License Agreement.
+def _two_sum(a, b):
+    """Split a binary64 sum into its rounded value and rounding error."""
+    high = a + b
+    b_part = high - a
+    return high, (a - (high - b_part)) + (b - b_part)
+
+
+def _finish_covariance_dot(high, low, tail):
+    result = _two_sum(low, high)
+    return tail + result[1] + result[0]
+
+
+def _covariance_dot(x, y, x_mean, y_mean):
+    xs = iter(x)
+    ys = iter(y)
+    exhausted = []
+    high = 0.0
+    low = 0.0
+    tail = 0.0
+    compensated = True
+    while True:
+        # Center each sample before advancing the other input, as the two
+        # generator expressions feeding CPython's sumprod do.
+        try:
+            left = next(xs, exhausted)
+            if left is not exhausted:
+                left = left - x_mean
+            right = next(ys, exhausted)
+            if right is not exhausted:
+                right = right - y_mean
+        except StopIteration:
+            raise RuntimeError("generator raised StopIteration")
+
+        if left is exhausted or right is exhausted:
+            if left is not right:
+                raise ValueError("Inputs are not the same length")
+            if compensated:
+                return _finish_covariance_dot(high, low, tail)
+            return total
+
+        product = left * right
+        if compensated:
+            if left.__class__ is float and right.__class__ is float:
+                pair = _two_sum(high, product)
+                if _math.isfinite(pair[0]):
+                    # Accumulate both product and addition rounding errors.
+                    product_error = _math.fma(left, right, -product)
+                    lower = _two_sum(low, product_error)
+                    carry = _two_sum(lower[0], pair[1])
+                    high = pair[0]
+                    low = carry[0]
+                    tail = tail + lower[1] + carry[1]
+                    continue
+            # Finish the finite prefix before switching to ordinary arithmetic.
+            total = _finish_covariance_dot(high, low, tail)
+            compensated = False
+        total = total + product
+
+
+def covariance(x, y, /):
+    """Return the sample covariance of two equally sized numeric inputs.
+
+    Each input must have at least two samples and support two traversals.
+    """
+    n = len(x)
+    if len(y) != n:
+        raise StatisticsError("covariance requires that both inputs have same number of data points")
+    if n < 2:
+        raise StatisticsError("covariance requires at least two data points")
+    x_mean = _fsum(x) / n
+    y_mean = _fsum(y) / n
+    return _covariance_dot(x, y, x_mean, y_mean) / (n - 1)
 
 
 # Geometric mean policy adapted from CPython Lib/statistics.py at v3.14.10.
