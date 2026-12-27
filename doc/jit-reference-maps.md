@@ -493,9 +493,9 @@ recording the [site](../src/jit/regalloc/reference_map_site.h), even if
 the poll has no roots. Publication asserts this precondition in Debug.
 
 [`ScanResult`](../src/jit/regalloc/live_range_scanner.h) owns the site
-vector. It moves through [`AssignedProblem`](../src/jit/regalloc/allocator_internal.h)
-alongside the packed problem and assignment state. Packing, splitting and
-placement never consult it. The vector is already sorted by position. A
+vector. The [register allocator driver](../src/jit/regalloc/allocator.cpp)
+keeps it alongside the packed problem until publication. Packing, splitting
+and placement never consult it. The vector is already sorted by position. A
 rewrite can reorder or remove stops, so neither the ID order nor the array
 size tells us which stops a slice covers.
 

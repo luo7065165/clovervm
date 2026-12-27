@@ -1928,7 +1928,8 @@ slice exactly once.
 
 An empty heap ends the production loop. Explicit fixture actions call
 the same mechanisms without a heap. The differential runner publishes
-only if every active slice in the report has a location.
+only if every active slice in the report has a location. At that point
+`assign()` starts with an empty heap and takes no further steps.
 
 ### Choosing a step
 
@@ -2324,8 +2325,12 @@ vector growth, so callers can reacquire references after adding slices.
 Placement and eviction change the assignment without changing the slice.
 Splitting appends two new slices and replaces the parent ID in the partition.
 Retired slices remain readable by ID. Only partition members are active.
-Publication derives the occurrence map and transfer schedule from the
-completed state and the immutable problem.
+
+On success, `assign()` moves the slice, location and partition vectors into
+a read-only [`RegisterAllocationResult`](../src/jit/regalloc/assignment.h)
+and records the final spill boundary. This preserves slice IDs without a
+second pass. The production driver releases the working storage before
+publication, which reads the result and the immutable packed problem.
 
 ### Constant-time slice creation
 
@@ -3030,7 +3035,7 @@ order. The index is stable within the size class. Each lookup constructs a
 `PhysicalLocation` with stack kind `SpillSlot` on demand. Reusing a slot
 leaves the boundary unchanged. The caller computes the spill extent,
 including padding, as `int64_t(initial_boundary) - final_boundary`.
-With the JIT's zero initial boundary, `AssignedProblem::managed_frame_spill_extent()`
+With the JIT's zero initial boundary, `RegisterAllocationResult::managed_frame_spill_extent()`
 divides `-int64_t(final_boundary)` by `sizeof(Value)` to report runtime slots.
 Even at `INT32_MIN`, the extent fits in a `uint32_t` (2²⁸ eight-byte slots).
 

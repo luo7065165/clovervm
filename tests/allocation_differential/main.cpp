@@ -1,6 +1,6 @@
 #include "format.h"
 
-#include "jit/regalloc/allocation_state.h"
+#include "jit/regalloc/assignment.h"
 #include "jit/regalloc/publication.h"
 #include "jit/regalloc/split.h"
 
@@ -190,7 +190,7 @@ namespace
     }
 
     void report_publication(Json &report, const differential::Problem &problem,
-                            const AllocationState &state, UsedSpills used)
+                            AllocationState &&state, UsedSpills used)
     {
         if(used.unsupported_width)
         {
@@ -206,8 +206,14 @@ namespace
                 state.spill_region.slot(cl::jit::AllocationType::GPR64Raw, i);
             cells.push_back({slot.stack(), 8});
         }
+        // All active slices already have locations. The strategy starts with
+        // an empty queue and returns the result without taking another step.
+        auto result = assign(problem.target, problem.packed,
+                             problem.frequencies, std::move(state));
+        if(!result)
+            throw std::logic_error("completed fixture failed to publish");
         report["publication"] = encode_publication(
-            problem.scan, publish(problem.packed, state, {}, 0), cells);
+            problem.scan, publish(problem.packed, *result, {}, 0), cells);
     }
 
     bool apply_action(const differential::Problem &problem,
@@ -304,7 +310,7 @@ namespace
                        {"assignment", std::move(bundle_partitions)},
                        {"bundles", std::move(bundles)}};
         if(complete)
-            report_publication(report, problem, state, used);
+            report_publication(report, problem, std::move(state), used);
         return report;
     }
 }  // namespace

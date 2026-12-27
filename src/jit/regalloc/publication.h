@@ -15,7 +15,7 @@
 
 namespace cl::jit::regalloc
 {
-    struct AllocationState;
+    class RegisterAllocationResult;
     struct PackedProblem;
 
     using OccurrenceAssignments =
@@ -34,11 +34,11 @@ namespace cl::jit::regalloc
         std::vector<ReferenceMap> reference_maps;
     };
 
-    // Requires a complete assignment and in-range sites ordered by Early
+    // Requires in-range sites ordered by Early
     // position. The map count includes unused IDs. The publication owns its
     // tables.
     RegisterAllocationPlan publish(const PackedProblem &problem,
-                                   const AllocationState &state,
+                                   const RegisterAllocationResult &assigned,
                                    std::span<const ReferenceMapSite> sites,
                                    size_t reference_map_count);
 }  // namespace cl::jit::regalloc
