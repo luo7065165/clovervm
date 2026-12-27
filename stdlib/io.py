@@ -9,7 +9,8 @@ from _io import BufferedReader, BufferedWriter, DEFAULT_BUFFER_SIZE
 
 from _textio import TextIOBase, TextIOWrapper
 from _stringio import StringIO
+from _bytesio import BytesIO
 
 __all__ = ["IOBase", "RawIOBase", "BufferedIOBase", "FileIO", "UnsupportedOperation",
            "BufferedReader", "BufferedWriter", "DEFAULT_BUFFER_SIZE", "TextIOBase",
-           "TextIOWrapper", "StringIO"]
+           "TextIOWrapper", "StringIO", "BytesIO"]
