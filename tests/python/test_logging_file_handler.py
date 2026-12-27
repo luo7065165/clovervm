@@ -247,6 +247,32 @@ def test_basic_config(path, unused):
         logging.root.setLevel(logging.WARNING)
 
 
+def test_replace_supplied_handlers(path):
+    borrowed = io.StringIO()
+    stream_handler = logging.StreamHandler(borrowed)
+    file_handler = logging.FileHandler(path)
+    owned = file_handler.stream
+    replacement_output = io.StringIO()
+    replacement = logging.StreamHandler(replacement_output)
+    try:
+        logging.basicConfig(handlers=(stream_handler, file_handler))
+        logging.warning("original")
+        owned.write("pending\n")
+        logging.basicConfig(force=True, handlers=(replacement,))
+        assert logging.root.handlers == [replacement]
+        assert stream_handler._closed and not borrowed.closed
+        assert owned.closed and file_handler.stream is None
+        assert read_bytes(path) == b"WARNING:root:original\npending\n"
+        logging.warning("replacement")
+        assert borrowed.getvalue() == "WARNING:root:original\n"
+        assert replacement_output.getvalue() == "WARNING:root:replacement\n"
+    finally:
+        logging.basicConfig(force=True, handlers=[], level=logging.WARNING)
+        file_handler.close()
+        borrowed.close()
+        replacement_output.close()
+
+
 logger = logging.getLogger("file_handler_test")
 logger.propagate = False
 logger.setLevel(logging.WARNING)
@@ -259,6 +285,7 @@ try:
     test_stream_assignment_errors(os.path.join(directory, "stream_assignment.log"))
     test_basic_config(os.path.join(directory, "config.log"),
                       os.path.join(directory, "unused.log"))
+    test_replace_supplied_handlers(os.path.join(directory, "supplied.log"))
 finally:
     for name in os.listdir(directory):
         os.unlink(os.path.join(directory, name))

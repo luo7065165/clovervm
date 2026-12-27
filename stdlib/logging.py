@@ -377,6 +377,12 @@ def getLogger(name=None):
 
 
 def basicConfig(**kwargs):
+    """Configure the root logger once, or replace its handlers with force=True.
+
+    Pass handlers to install an iterable of existing handlers, or pass stream
+    or filename to create one. Handlers without a formatter receive the
+    formatter built from format (BASIC_FORMAT by default).
+    """
     force = kwargs.pop("force", False)
     if force:
         for handler in root.handlers[:]:
@@ -384,26 +390,35 @@ def basicConfig(**kwargs):
             handler.close()
     if root.handlers:
         return
-    if "filename" in kwargs and "stream" in kwargs:
-        raise ValueError("'stream' and 'filename' should not be specified together")
-    filename = kwargs.pop("filename", None)
-    mode = kwargs.pop("filemode", "a")
+    handlers = kwargs.pop("handlers", None)
+    if handlers is None:
+        if "filename" in kwargs and "stream" in kwargs:
+            raise ValueError("'stream' and 'filename' should not be specified together")
+        filename = kwargs.pop("filename", None)
+        mode = kwargs.pop("filemode", "a")
+        stream = kwargs.pop("stream", None)
+    elif "filename" in kwargs or "stream" in kwargs:
+        raise ValueError("'stream' or 'filename' should not be specified together with 'handlers'")
     encoding = kwargs.pop("encoding", None)
     errors = kwargs.pop("errors", None)
-    stream = kwargs.pop("stream", None)
     fmt = kwargs.pop("format", BASIC_FORMAT)
     level = kwargs.pop("level", None)
-    if kwargs:
+    if handlers is None and kwargs:
         raise ValueError("Unrecognised argument(s): " + ", ".join(kwargs))
     formatter = Formatter(fmt)
-    if filename:
-        handler = FileHandler(filename, mode, encoding, errors=errors)
-    else:
-        handler = StreamHandler(stream)
-    handler.setFormatter(formatter)
-    root.addHandler(handler)
+    if handlers is None:
+        if filename:
+            handlers = [FileHandler(filename, mode, encoding, errors=errors)]
+        else:
+            handlers = [StreamHandler(stream)]
+    for handler in handlers:
+        if handler.formatter is None:
+            handler.setFormatter(formatter)
+        root.addHandler(handler)
     if level is not None:
         root.setLevel(level)
+    if kwargs:
+        raise ValueError("Unrecognised argument(s): " + ", ".join(kwargs))
 
 
 def _ensure_basic_config():
