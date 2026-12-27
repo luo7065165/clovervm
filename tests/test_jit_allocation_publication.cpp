@@ -92,8 +92,7 @@ namespace cl::jit::regalloc
               {{LiveRangeId(1), 1}, {LiveRangeId(2), 0}}}});
         ASSERT_EQ(2u, problem.bundles.size());
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const ReferenceMapSite sites[] = {{2, ReferenceMapId(4)},
                                           {4, ReferenceMapId(0)},
                                           {6, ReferenceMapId(3)},
@@ -123,8 +122,7 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(differential::try_place(test::target, problem, state,
                                             bundle, 1,
                                             differential::SpillRequest{8, 0}));
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const ReferenceMapSite sites[] = {{2, ReferenceMapId(0)},
                                           {4, ReferenceMapId(1)},
                                           {6, ReferenceMapId(2)}};
@@ -162,8 +160,7 @@ namespace cl::jit::regalloc
         for(BundleId id: {BundleId(0), BundleId(2)})
             split(test::target, problem, state, state.owning_slice({id, 0}),
                   {2, 4});
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const ReferenceMapSite sites[] = {{4, ReferenceMapId(0)},
                                           {6, ReferenceMapId(1)}};
         const auto maps = check_maps(problem, state, sites, 2);
@@ -186,8 +183,7 @@ namespace cl::jit::regalloc
         SliceId tail = state.partition(BundleId(0)).slices.front();
         for(OccurrenceIndex k = 1; k <= 3; ++k)
             tail = split(test::target, problem, state, tail, {k, 2}).right;
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         test::check_assignment(test::target, problem, state);
 
         const auto published = test::publish_and_check(problem, state);
@@ -212,8 +208,7 @@ namespace cl::jit::regalloc
                         {2, Use, A::operand(use, 1), fixed(x0)}}}},
                      {}});
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const auto published = test::publish_and_check(problem, state);
         ASSERT_EQ(1u, published.transfer_plan.splits.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1},
@@ -237,8 +232,7 @@ namespace cl::jit::regalloc
         const auto parts =
             split(test::target, problem, state, parent, {2, std::nullopt});
         split(test::target, problem, state, parts.left, {1, 2});
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const auto published = test::publish_and_check(problem, state);
         EXPECT_EQ(3u, published.occurrence_assignments.size());
         EXPECT_TRUE(published.transfer_plan.splits.empty());
@@ -267,8 +261,7 @@ namespace cl::jit::regalloc
         const auto parts =
             split(test::target, problem, state, parent, {2, std::nullopt});
         split(test::target, problem, state, parts.left, {1, 4});
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
 
         const auto published = test::publish_and_check(problem, state);
         EXPECT_EQ(published.occurrence_assignments.at(def), incoming);
@@ -292,8 +285,7 @@ namespace cl::jit::regalloc
                       {{LiveRangeId(1), 1}, {LiveRangeId(0), 0}}}});
         ASSERT_EQ(2u, problem.bundles.size());
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const auto published = test::publish_and_check(problem, state);
         ASSERT_EQ(1u, published.transfer_plan.edges.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1}, {GPR64Raw, x1, x0}};
@@ -319,8 +311,7 @@ namespace cl::jit::regalloc
               {{LiveRangeId(0), 3}, {LiveRangeId(3), 0}}}});
         ASSERT_EQ(3u, problem.bundles.size());
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const auto published = test::publish_and_check(problem, state);
         ASSERT_EQ(1u, published.transfer_plan.edges.size());
         const ParallelTransfer expected{{GPR64Tagged, x0, x1},
@@ -347,8 +338,7 @@ namespace cl::jit::regalloc
         const auto parts =
             split(test::target, problem, state, parent, {3, std::nullopt});
         split(test::target, problem, state, parts.right, {4, std::nullopt});
-        ASSERT_EQ(AssignmentStatus::Complete,
-                  assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const auto published = test::publish_and_check(problem, state);
         EXPECT_TRUE(published.transfer_plan.splits.empty());
         ASSERT_EQ(1u, published.transfer_plan.edges.size());

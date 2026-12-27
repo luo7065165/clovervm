@@ -1920,7 +1920,7 @@ Each entry in the pending binary heap caches that priority alongside the
 slice ID. The smallest ID wins ties within a group after comparing coverage
 in the normal group. Heap comparisons need no access to the slice vector.
 
-The strategy owns the queue for the duration of `assign()`. It builds the
+The strategy owns the queue for the duration of `run_strategy()`. It builds the
 heap from active unassigned slices and pops one slice per decision. After a split
 it enqueues both children. After an eviction it enqueues each victim returned
 by `place()`. Between decisions the heap contains every active unassigned
@@ -1937,7 +1937,7 @@ step for the selected slice. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
 `FreshSpill` decision grows the frame only during application. If its
-offset cannot be represented, report `FrameOverflow` and leave the slice
+offset cannot be represented, report `FrameOffsetOverflow` and leave the slice
 unassigned. A blocked slice also remains unassigned.
 
 Check the [requirement summary](#slice-location-requirements) first.

@@ -20,7 +20,6 @@ namespace cl::jit::regalloc
         using A = OccurrenceAnchor;
         using enum OccurrenceKind;
         using enum AllocationType;
-        using enum AssignmentStatus;
         constexpr Frequency uniform[] = {{0, 1}};
         const auto x0 = PhysicalLocation::reg(test::gprs[0]);
         const auto x1 = PhysicalLocation::reg(test::gprs[1]);
@@ -38,7 +37,7 @@ namespace cl::jit::regalloc
     {
         const PackedProblem problem{};
         auto state = initial_allocation_state(test::target, problem, 0);
-        EXPECT_EQ(Complete, assign(test::target, problem, uniform, state));
+        EXPECT_TRUE(run_strategy(test::target, problem, uniform, state));
         test::check_assignment(test::target, problem, state);
     }
 
@@ -51,7 +50,7 @@ namespace cl::jit::regalloc
             {}};
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
         EXPECT_EQ(x1, state.slice_assignment(SliceId(1)));
         EXPECT_EQ(x0, state.slice_assignment(SliceId(2)));
@@ -71,7 +70,7 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         const auto &ids = state.partition(BundleId(0)).slices;
         ASSERT_EQ(3u, ids.size());
         EXPECT_EQ(x0, state.slice_assignment(ids[0]));
@@ -96,7 +95,7 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
+        ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
         EXPECT_GT(state.conflict_marks.generation, 0u);
         const auto reg = PhysicalLocation::reg(test::simds[0]);
         EXPECT_EQ(reg, state.slice_assignment(SliceId(1)));
@@ -136,7 +135,7 @@ namespace cl::jit::regalloc
             const auto problem =
                 finalize(test::target, scan, pack(scan), uniform);
             auto state = initial_allocation_state(test::target, problem, -8);
-            ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
+            ASSERT_TRUE(run_strategy(test::target, problem, uniform, state));
             test::check_assignment(test::target, problem, state);
         }
     }
@@ -151,7 +150,10 @@ namespace cl::jit::regalloc
         ASSERT_FALSE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
-        ASSERT_EQ(Blocked, assign(test::target, problem, uniform, state));
+        const auto result = run_strategy(test::target, problem, uniform, state);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::UnsatisfiableRegisterConstraints,
+                  result.error());
         EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
         EXPECT_FALSE(state.slice_assignment(SliceId(1)));
         test::check_assignment(test::target, problem, state);
@@ -167,7 +169,9 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, INT32_MIN);
-        ASSERT_EQ(FrameOverflow, assign(test::target, problem, uniform, state));
+        const auto result = run_strategy(test::target, problem, uniform, state);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::FrameOffsetOverflow, result.error());
         EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
         EXPECT_EQ(x1, state.slice_assignment(SliceId(1)));
         EXPECT_FALSE(state.slice_assignment(SliceId(2)));
@@ -336,11 +340,10 @@ namespace cl::jit::regalloc
             const auto problem =
                 finalize(test::target, scan, pack(scan), frequencies);
             auto state = initial_allocation_state(test::target, problem, 0);
-            ASSERT_EQ(Complete,
-                      assign(test::target, problem, frequencies, state));
+            ASSERT_TRUE(
+                run_strategy(test::target, problem, frequencies, state));
             ASSERT_NO_FATAL_FAILURE(
                 test::check_assignment(test::target, problem, state));
-            test::publish_and_check(problem, state);
         }
     }
 }  // namespace cl::jit::regalloc

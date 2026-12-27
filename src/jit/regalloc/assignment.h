@@ -3,24 +3,18 @@
 
 #include "jit/regalloc/allocation_state.h"
 #include "jit/regalloc/frequency.h"
+#include "jit/register_allocation_error.h"
+#include "util/result.h"
 
-#include <cstdint>
 #include <span>
 
 namespace cl::jit::regalloc
 {
-    enum class AssignmentStatus : uint8_t
-    {
-        Complete,
-        Blocked,
-        FrameOverflow
-    };
+    [[nodiscard]] Result<void, RegisterAllocationError>
+    run_strategy(const AllocationTarget &target, const PackedProblem &problem,
+                 std::span<const Frequency> frequencies,
+                 AllocationState &state);
 
-    // Assign the remaining active slices of this finalized problem. On failure
-    // the unsuccessful slice remains unassigned.
-    [[nodiscard]] AssignmentStatus
-    assign(const AllocationTarget &target, const PackedProblem &problem,
-           std::span<const Frequency> frequencies, AllocationState &state);
 }  // namespace cl::jit::regalloc
 
 #endif  // CL_JIT_REGALLOC_ASSIGNMENT_H

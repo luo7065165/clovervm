@@ -77,11 +77,11 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
-    AssignmentStatus assign(const AllocationTarget &target,
-                            const PackedProblem &problem,
-                            std::span<const Frequency> frequencies,
-                            AllocationState &state)
+    Result<void, RegisterAllocationError>
+    run_strategy(const AllocationTarget &target, const PackedProblem &problem,
+                 std::span<const Frequency> frequencies, AllocationState &state)
     {
+        using ReturnType = Result<void, RegisterAllocationError>;
         std::vector<PendingEntry> initial;
         initial.reserve(state.bundle_partitions.size());
         for(const BundlePartition &partition: state.bundle_partitions)
@@ -126,15 +126,18 @@ namespace cl::jit::regalloc
                     problem.bundle(state.slice(id).bundle).type;
                 const auto fresh = state.spill_region.allocate(type);
                 if(!fresh)
-                    return AssignmentStatus::FrameOverflow;
+                    return ReturnType::error(
+                        RegisterAllocationError::FrameOffsetOverflow);
                 place(state, problem, id, FreePlacement{*fresh, 0});
             }
             else
             {
                 assert(std::holds_alternative<Blocked>(decision));
-                return AssignmentStatus::Blocked;
+                return ReturnType::error(
+                    RegisterAllocationError::UnsatisfiableRegisterConstraints);
             }
         }
-        return AssignmentStatus::Complete;
+        return ReturnType::ok();
     }
+
 }  // namespace cl::jit::regalloc

@@ -23,20 +23,9 @@ namespace cl::jit::regalloc
 
         // The spill area starts empty and grows down from offset zero.
         AllocationState state = initial_allocation_state(target, problem, 0);
-        switch(assign(target, problem, frequencies, state))
-        {
-            case AssignmentStatus::Complete:
-                return AssignRegistersResult::ok(
-                    {std::move(problem), std::move(state),
-                     std::move(reference_map_sites)});
-            case AssignmentStatus::Blocked:
-                return AssignRegistersResult::error(
-                    RegisterAllocationError::UnsatisfiableRegisterConstraints);
-            case AssignmentStatus::FrameOverflow:
-                return AssignRegistersResult::error(
-                    RegisterAllocationError::FrameOffsetOverflow);
-        }
-        __builtin_unreachable();
+        CL_TRY(run_strategy(target, problem, frequencies, state));
+        return AssignRegistersResult::ok({std::move(problem), std::move(state),
+                                          std::move(reference_map_sites)});
     }
 
     Result<RegisterAllocation, RegisterAllocationError>
