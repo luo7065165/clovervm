@@ -31,6 +31,17 @@ class BytesPayload(bytes):
         raise AssertionError("used the item hook")
 
 
+class TextPayload(str):
+    def __len__(self):
+        raise AssertionError("used the length hook")
+
+    def replace(self, old, new):
+        raise AssertionError("used the replacement hook")
+
+    def encode(self, encoding):
+        raise AssertionError("used the encoding hook")
+
+
 class ConversionOnly:
     def __bytes__(self):
         raise AssertionError("used the conversion hook")
@@ -219,6 +230,129 @@ while len(payload) <= 2 * io.DEFAULT_BUFFER_SIZE:
     payload += payload
 check_binary_paths(binary, payload)
 check_binary_cleanup(binary, payload)
+
+
+def check_text_paths(path):
+    text = TextPayload("café\U0001d11e\r\n\n")
+    prefix = b"caf\xc3\xa9\xf0\x9d\x84\x9e"
+    for case in (
+        (None, b"\r\n\n"),
+        ("", b"\r\n\n"),
+        ("\n", b"\r\n\n"),
+        ("\r", b"\r\r\r"),
+        ("\r\n", b"\r\r\n\r\n"),
+    ):
+        assert path.write_text(data=text, encoding="utf-8", errors="strict", newline=case[0]) == 8
+        assert path.read_bytes() == prefix + case[1]
+
+    large = "é\n"
+    while len(large) <= io.DEFAULT_BUFFER_SIZE:
+        large += large
+    assert path.write_text(large) == len(large)
+    assert path.read_bytes() == large.encode("utf-8")
+
+    assert path.write_text("a", "utf-8", "strict", None) == 1
+    assert path.read_bytes() == b"a"
+    assert path.write_text("") == 0
+    assert path.read_bytes() == b""
+
+    absent = root / "absent-text" / "child"
+    fresh = root / "absent-text"
+    path.write_bytes(b"original")
+    for invalid in (b"text", None, ConversionOnly()):
+        expect_error(TypeError, path.write_text, invalid, newline="\x00")
+        expect_error(TypeError, fresh.write_text, invalid)
+    expect_error(TypeError, path.write_text)
+    expect_error(TypeError, path.write_text, "text", data="duplicate")
+    expect_error(TypeError, path.write_text, "text", mode="w")
+    for option in ("encoding", "errors", "newline"):
+        for destination in (path, absent):
+            expect_error(TypeError, destination.write_text, "text", **{option: 1})
+            expect_error(ValueError, destination.write_text, "text", **{option: "\x00"})
+    assert path.read_bytes() == b"original"
+    assert not fresh.is_file()
+
+    for case in (
+        (LookupError, {"encoding": "unknown-codec"}),
+        (LookupError, {"errors": "replace"}),
+        (ValueError, {"newline": "invalid"}),
+        (LookupError, {"encoding": "unknown-codec", "newline": "invalid"}),
+    ):
+        expected = case[0]
+        options = case[1]
+        path.write_bytes(b"original")
+        expect_error(expected, path.write_text, "text", **options)
+        assert path.read_bytes() == b""
+        expect_error(FileNotFoundError, absent.write_text, "text", **options)
+
+    path.write_bytes(b"original")
+    expect_error(UnicodeEncodeError, path.write_text, "\ud800")
+    assert path.read_bytes() == b""
+    expect_error(IsADirectoryError, root.write_text, "text")
+    expect_error(ValueError, nul.write_text, "text")
+
+
+def check_text_cleanup(path):
+    original_file_io = io.FileIO
+    original_writer = io.BufferedWriter
+    original_wrapper = io.TextIOWrapper
+    original_flush = original_writer.flush
+    original_close = original_wrapper.close
+    raw_streams = []
+    writers = []
+
+    def record_raw(name, mode):
+        raw = original_file_io(name, mode)
+        raw_streams.append(raw)
+        return raw
+
+    def fail_writer(raw):
+        raise InjectedFailure("buffer construction")
+
+    def record_writer(writer, encoding, errors, newline):
+        writers.append(writer)
+        return original_wrapper(writer, encoding, errors, newline)
+
+    def fail_flush(writer):
+        raise InjectedFailure("flush")
+
+    def fail_close(text):
+        original_close(text)
+        raise InjectedFailure("close")
+
+    io.FileIO = record_raw
+    try:
+        io.BufferedWriter = fail_writer
+        error = expect_error(InjectedFailure, path.write_text, "text")
+        assert str(error) == "buffer construction" and raw_streams[-1].closed
+        io.BufferedWriter = original_writer
+        io.TextIOWrapper = record_writer
+
+        expect_error(ValueError, path.write_text, "text", newline="invalid")
+        assert writers[-1].closed and raw_streams[-1].closed
+        expect_error(UnicodeEncodeError, path.write_text, "\ud800")
+        assert writers[-1].closed and raw_streams[-1].closed
+
+        original_writer.flush = fail_flush
+        error = expect_error(InjectedFailure, path.write_text, "queued")
+        assert str(error) == "flush" and writers[-1].closed and raw_streams[-1].closed
+        original_writer.flush = original_flush
+
+        original_wrapper.close = fail_close
+        error = expect_error(InjectedFailure, path.write_text, "queued")
+        assert str(error) == "close" and writers[-1].closed and raw_streams[-1].closed
+    finally:
+        io.FileIO = original_file_io
+        io.BufferedWriter = original_writer
+        io.TextIOWrapper = original_wrapper
+        original_writer.flush = original_flush
+        original_wrapper.close = original_close
+    assert path.read_bytes() == b"queued"
+
+
+text_path = root / "written.txt"
+check_text_paths(text_path)
+check_text_cleanup(text_path)
 
 if has_fd_dir:
     assert sorted(os.listdir(fd_dir)) == before

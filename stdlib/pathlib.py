@@ -16,6 +16,20 @@ def _replacement_text(value, argument):
     return str.__str__(value)
 
 
+def _check_text_options(encoding, errors, newline):
+    # Reject malformed option strings before opening, which can block on a FIFO.
+    options = (("encoding", encoding), ("errors", errors), ("newline", newline))
+    for entry in options:
+        name = entry[0]
+        option = entry[1]
+        if option is None:
+            continue
+        if not isinstance(option, str):
+            raise TypeError(name + " must be str or None")
+        if str.__contains__(option, "\x00"):
+            raise ValueError("embedded null character")
+
+
 def _common_prefix_length(tail, base_tail):
     limit = min(len(tail), len(base_tail))
     for index in range(limit):
@@ -324,17 +338,7 @@ class Path(PurePosixPath):
     def read_text(self, encoding=None, errors=None, newline=None):
         import io
 
-        # Validate option strings before opening, which can block on a FIFO.
-        options = (("encoding", encoding), ("errors", errors), ("newline", newline))
-        for entry in options:
-            name = entry[0]
-            option = entry[1]
-            if option is None:
-                continue
-            if not isinstance(option, str):
-                raise TypeError(name + " must be str or None")
-            if str.__contains__(option, "\x00"):
-                raise ValueError("embedded null character")
+        _check_text_options(encoding, errors, newline)
         raw = io.FileIO(str(self), "r")
         try:
             text = io.TextIOWrapper(io.BufferedReader(raw), encoding, errors, newline)
@@ -343,5 +347,29 @@ class Path(PurePosixPath):
             raise
         try:
             return text.read()
+        finally:
+            text.close()
+
+    def write_text(self, data, encoding=None, errors=None, newline=None):
+        """Write text, close the file, and return the character count."""
+        import io
+
+        if not isinstance(data, str):
+            raise TypeError("write_text() requires str")
+        _check_text_options(encoding, errors, newline)
+
+        raw = io.FileIO(str(self), "wb")
+        try:
+            writer = io.BufferedWriter(raw)
+        except BaseException:
+            raw.close()
+            raise
+        try:
+            text = io.TextIOWrapper(writer, encoding, errors, newline)
+        except BaseException:
+            writer.close()
+            raise
+        try:
+            return text.write(data)
         finally:
             text.close()
