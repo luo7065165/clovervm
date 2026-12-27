@@ -508,7 +508,7 @@ map vector in [`RegisterAllocation`](../src/jit/regalloc/publication.h)
 once to match the graph's map count, including unused indices.
 `publish_slices` fills the maps alongside the occurrence locations and
 transfers. [Graph-free fixtures](../tests/allocation_differential/main.cpp)
-call it directly with empty spans for sites and maps.
+call it directly and omit the optional sites and maps.
 
 For each active slice in the [completed result](../src/jit/regalloc/assignment.h),
 publication reads its assigned physical location before visiting its

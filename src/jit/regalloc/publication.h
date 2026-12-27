@@ -40,10 +40,12 @@ namespace cl::jit::regalloc
 
     // Walk the slices once, filling the empty occurrence map and reference
     // maps. Sites are ordered by Early position and index the supplied maps.
-    RegisterTransferPlan publish_slices(
-        const PackedProblem &problem, const RegisterAllocationResult &assigned,
-        std::span<const ReferenceMapSite> sites,
-        OccurrenceAssignments &locations, std::span<ReferenceMap> maps);
+    RegisterTransferPlan
+    publish_slices(const PackedProblem &problem,
+                   const RegisterAllocationResult &assigned,
+                   OccurrenceAssignments &locations,
+                   std::span<const ReferenceMapSite> sites = {},
+                   std::span<ReferenceMap> maps = {});
 
     // Attach transfers using the unchanged MachineSSA graph used for scanning.
     RegisterAllocation publish(const ControlFlowGraph &graph,

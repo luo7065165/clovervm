@@ -142,10 +142,10 @@ namespace cl::jit::regalloc
             return ::testing::AssertionSuccess();
         }
 
-        void check_round_trip(const AllocationTarget &target, ScanResult result)
+        void check_round_trip(const AllocationTarget &target,
+                              const ScanResult &result)
         {
-            LiveRangeScan &scan = result.scan;
-            order_connections_for_packing(scan);
+            const LiveRangeScan &scan = result.scan;
             const std::string json =
                 differential::serialize_problem(target, result);
             ::testing::Test::RecordProperty("allocation_problem", json);
@@ -228,22 +228,37 @@ namespace cl::jit::regalloc
             }
         }
 
-        void check_transfer_sequences(const ControlFlowGraph &graph,
-                                      RegisterTransferPlan &&plan)
+        PackedProblem check_and_pack(const AllocationTarget &target,
+                                     ScanResult scanned)
         {
-            const auto schedule = RegisterTransferSchedule::attach_transfers(
-                graph, std::move(plan));
+            order_connections_for_packing(scanned.scan);
+            check_round_trip(target, scanned);
+            return finalize(target, scanned.scan, pack(scanned.scan),
+                            scanned.frequencies);
+        }
+
+        void check_transfer_sequences(const ControlFlowGraph &graph,
+                                      const RegisterTransferSchedule &schedule)
+        {
+            const auto check = [](const TransferSequence &first,
+                                  const TransferSequence &second) {
+                for(const ParallelTransfer &phase: first)
+                    test::check_parallel_transfer(phase);
+                for(const ParallelTransfer &phase: second)
+                    test::check_parallel_transfer(phase);
+                verify_transfer_sequence(first, second);
+            };
             for(const Block *block: graph.blocks())
             {
                 auto entry = schedule.entry(block->id());
                 for(InstructionId id: block->instruction_ids())
                 {
-                    verify_transfer_sequence(entry, schedule.before(id));
+                    check(entry, schedule.before(id));
                     entry.clear();
                 }
                 const auto exit = schedule.exit(block->id());
                 for(const BlockEdge *edge: block->block_successor_edges())
-                    verify_transfer_sequence(exit, schedule.edge(edge->id()));
+                    check(exit, schedule.edge(edge->id()));
             }
         }
 
@@ -251,21 +266,15 @@ namespace cl::jit::regalloc
                               const AllocationConstraints &constraints,
                               const ScanResult &scanned)
         {
-            check_round_trip(constraints.target(), scanned);
             const auto &target = constraints.target();
-            auto ordered = scanned.scan;
-            order_connections_for_packing(ordered);
-            const auto &frequencies = scanned.frequencies;
-            const PackedProblem problem =
-                finalize(target, ordered, pack(ordered), frequencies);
-            const auto result = assign(target, problem, frequencies);
+            const PackedProblem problem = check_and_pack(target, scanned);
+            const auto result = assign(target, problem, scanned.frequencies);
             ASSERT_TRUE(result);
-            const auto &assigned = *result;
-            auto [locations, transfers] =
-                test::publish_and_check(problem, assigned);
-            check_published_occurrences(scanned.scan, problem, assigned,
-                                        locations);
-            check_transfer_sequences(graph, std::move(transfers));
+            const RegisterAllocation published =
+                publish(graph, problem, *result, scanned.reference_map_sites);
+            check_published_occurrences(scanned.scan, problem, *result,
+                                        published.occurrence_assignments);
+            check_transfer_sequences(graph, published.transfer_schedule);
         }
     }  // namespace
 
@@ -1028,15 +1037,11 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(scanned);
             const auto &scan = scanned.value().scan;
             ASSERT_TRUE(check_scan(graph, constraints, scan));
-            check_round_trip(constraints.target(), scanned.value());
-
             const auto &target = constraints.target();
-            auto ordered = scan;
-            order_connections_for_packing(ordered);
-            const auto &frequencies = scanned.value().frequencies;
             const PackedProblem problem =
-                finalize(target, ordered, pack(ordered), frequencies);
-            const auto result = assign(target, problem, frequencies);
+                check_and_pack(target, scanned.value());
+            const auto result =
+                assign(target, problem, scanned.value().frequencies);
             ASSERT_TRUE(result);
             const auto &assigned = *result;
             auto [locations, transfers] =
@@ -1092,7 +1097,9 @@ namespace cl::jit::regalloc
                 EXPECT_LE(-int64_t(slot.byte_offset()),
                           int64_t(assigned.managed_frame_spill_extent()) *
                               int64_t(sizeof(Value)));
-                check_transfer_sequences(graph, std::move(transfers));
+                check_transfer_sequences(
+                    graph, RegisterTransferSchedule::attach_transfers(
+                               graph, std::move(transfers)));
                 return;
             }
             FAIL() << "Live value has no slice across the call clobbers";

@@ -42,7 +42,7 @@ namespace cl::jit::regalloc
         {
             OccurrenceAssignments locations;
             std::vector<ReferenceMap> maps(count);
-            publish_slices(problem, assigned, sites, locations, maps);
+            publish_slices(problem, assigned, locations, sites, maps);
             std::vector<ReferenceMap> expected(count);
             for(const ReferenceMapSite &site: sites)
                 for(size_t i = 0; i < problem.bundles.size(); ++i)

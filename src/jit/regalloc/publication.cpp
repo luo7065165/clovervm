@@ -59,8 +59,8 @@ namespace cl::jit::regalloc
 
     RegisterTransferPlan publish_slices(
         const PackedProblem &problem, const RegisterAllocationResult &assigned,
-        std::span<const ReferenceMapSite> sites,
-        OccurrenceAssignments &locations, std::span<ReferenceMap> maps)
+        OccurrenceAssignments &locations,
+        std::span<const ReferenceMapSite> sites, std::span<ReferenceMap> maps)
     {
         assert(std::ranges::is_sorted(sites, {}, &ReferenceMapSite::position));
         size_t count = 0;
@@ -130,9 +130,9 @@ namespace cl::jit::regalloc
     {
         RegisterAllocation result;
         result.reference_maps.resize(graph.reference_map_count());
-        RegisterTransferPlan transfers = publish_slices(
-            problem, assigned, sites, result.occurrence_assignments,
-            result.reference_maps);
+        RegisterTransferPlan transfers =
+            publish_slices(problem, assigned, result.occurrence_assignments,
+                           sites, result.reference_maps);
         result.transfer_schedule = RegisterTransferSchedule::attach_transfers(
             graph, std::move(transfers));
         result.managed_frame_spill_extent =

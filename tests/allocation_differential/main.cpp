@@ -214,7 +214,7 @@ namespace
             throw std::logic_error("completed fixture failed to publish");
         OccurrenceAssignments locations;
         const RegisterTransferPlan transfers =
-            publish_slices(problem.packed, *result, {}, locations, {});
+            publish_slices(problem.packed, *result, locations);
         report["publication"] =
             encode_publication(problem.scan, locations, transfers, cells);
     }

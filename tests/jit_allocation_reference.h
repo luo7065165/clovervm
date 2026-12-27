@@ -18,6 +18,8 @@ namespace cl::jit::regalloc::test
                           const PackedProblem &problem,
                           const AllocationState &state);
 
+    void check_parallel_transfer(const ParallelTransfer &phase);
+
     std::pair<OccurrenceAssignments, RegisterTransferPlan>
     publish_and_check(const PackedProblem &problem,
                       const RegisterAllocationResult &assigned);
