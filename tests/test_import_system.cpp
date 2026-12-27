@@ -318,8 +318,13 @@ TEST(ImportSystem, StandardStreamBootstrapUsesBundledTextIO)
             cl::test::VmTestContext context;
             const wchar_t *source = LR"PY(
 import sys
+import builtins
 assert 'io' not in sys.modules
 assert '_textio' in sys.modules
+assert open is builtins.open and open is sys.modules['_textio'].open
+with open('/dev/null', 'rb', buffering=0) as stream:
+    assert stream.read(1) == b''
+assert 'io' not in sys.modules
 import io
 assert io.marker == 42
 assert io.TextIOWrapper is sys.modules['_textio'].TextIOWrapper

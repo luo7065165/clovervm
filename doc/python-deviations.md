@@ -819,8 +819,8 @@ raw read/readall fallbacks and FileIO.readall are available; line iteration rema
 deferred. RawIOBase.read rejects a count exceeding a callback-resized buffer's
 current length rather than copying beyond it. Base subclasses support custom
 Python initializers with the inherited native allocator. The native I/O
-classes expose closed through read-only slots. Descriptor
-isatty and truncate remain unsupported; inherited isatty returns False.
+classes expose closed through read-only slots. FileIO supplies descriptor-aware
+isatty. Truncate remains deferred.
 Managed BufferedReader and BufferedWriter provide binary buffering. They expose
 read-only Python properties for raw, name, mode, and closed. The latter three
 read from the attached raw stream. After detach, raw is None and the other
@@ -834,8 +834,7 @@ property requires reading the attribute before calling the result.
 The managed attachment uses a reserved CloverVM attribute name that remains
 visible to Python. Failed initialization can expose a different raw attachment
 from CPython.
-Line methods and iteration, truncate, text I/O and builtin open remain
-unimplemented. FileIO.readinto accepts
+FileIO.readinto accepts
 bytearray destinations using a synchronous
 native borrow; general writable-buffer inputs remain deferred. FileIO accepts
 string paths and stored integer descriptors; bytes
@@ -845,6 +844,32 @@ the native constructor
 and can override methods and store additional attributes. See
 [Native FileIO](file-io.md) for operation, validation, attribute-introspection and
 platform boundaries.
+
+### Open supports one-way POSIX streams
+
+`io.open` and `builtins.open` expose the same managed function. It accepts
+UTF-8-encodable string paths and exactly one of `r`, `w`, `a`, or `x`, with
+optional `b` or `t` before or after the access letter. Paths require truthy
+`closefd`. The factory rejects surrogate code points. Filesystem
+surrogateescape is outside this subset.
+Descriptors, bytes and path-like objects, custom openers, and update modes
+are outside the factory's supported surface.
+
+Binary streams accept zero buffering for raw I/O. Explicit sizes above one
+set the binary buffer capacity. Negative values use `io.DEFAULT_BUFFER_SIZE`
+and enable line buffering for text terminals. Text buffering of one also
+enables line buffering. CPython additionally sizes the default buffer using
+the device block size and warns for binary buffering of one. CloverVM raises
+ValueError for that setting before opening the path.
+
+Text streams use sequential `TextIOWrapper` with strict UTF-8 and its existing
+newline support. The factory rejects malformed mode and option strings and
+binary text options before opening. Unbuffered text, illegal newline values,
+and unsupported codecs or error handlers fail after the raw open, so a
+created or truncated file keeps that filesystem change. The factory closes
+the outermost constructed stream and preserves the setup exception if
+cleanup raises. Callers own a returned stream and close it explicitly or
+with a context manager.
 
 ### String and binary line/tab methods
 

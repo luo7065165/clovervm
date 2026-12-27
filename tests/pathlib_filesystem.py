@@ -276,12 +276,14 @@ def check_text_paths(path):
         (LookupError, {"encoding": "unknown-codec"}),
         (LookupError, {"errors": "replace"}),
         (ValueError, {"newline": "invalid"}),
-        (LookupError, {"encoding": "unknown-codec", "newline": "invalid"}),
+        # Either invalid option can be reported once the file is open.
+        (Exception, {"encoding": "unknown-codec", "newline": "invalid"}),
     ):
         expected = case[0]
         options = case[1]
         path.write_bytes(b"original")
-        expect_error(expected, path.write_text, "text", **options)
+        error = expect_error(expected, path.write_text, "text", **options)
+        assert isinstance(error, (LookupError, ValueError))
         assert path.read_bytes() == b""
         expect_error(FileNotFoundError, absent.write_text, "text", **options)
 
