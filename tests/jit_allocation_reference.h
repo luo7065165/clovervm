@@ -5,6 +5,7 @@
 #include "jit/regalloc/publication.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace cl::jit::regalloc::test
@@ -17,7 +18,7 @@ namespace cl::jit::regalloc::test
                           const PackedProblem &problem,
                           const AllocationState &state);
 
-    RegisterAllocationPlan
+    std::pair<OccurrenceAssignments, RegisterTransferPlan>
     publish_and_check(const PackedProblem &problem,
                       const RegisterAllocationResult &assigned);
 

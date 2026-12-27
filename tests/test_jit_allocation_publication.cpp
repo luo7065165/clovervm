@@ -40,7 +40,9 @@ namespace cl::jit::regalloc
                    const RegisterAllocationResult &assigned,
                    std::span<const ReferenceMapSite> sites, size_t count)
         {
-            auto maps = publish(problem, assigned, sites, count).reference_maps;
+            OccurrenceAssignments locations;
+            std::vector<ReferenceMap> maps(count);
+            publish_slices(problem, assigned, sites, locations, maps);
             std::vector<ReferenceMap> expected(count);
             for(const ReferenceMapSite &site: sites)
                 for(size_t i = 0; i < problem.bundles.size(); ++i)
@@ -193,14 +195,15 @@ namespace cl::jit::regalloc
             assign(test::target, problem, uniform, std::move(state));
         ASSERT_TRUE(result);
 
-        const auto published = test::publish_and_check(problem, *result);
-        EXPECT_EQ(4u, published.occurrence_assignments.size());
-        EXPECT_EQ(x1, published.occurrence_assignments.at(A::operand(call, 1)));
-        ASSERT_EQ(1u, published.transfer_plan.splits.size());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        EXPECT_EQ(4u, locations.size());
+        EXPECT_EQ(x1, locations.at(A::operand(call, 1)));
+        ASSERT_EQ(1u, transfers.splits.size());
         const ParallelTransfer expected{{GPR64Tagged, x1, x0},
                                         {GPR64Tagged, x1, x2}};
-        EXPECT_TRUE(std::ranges::is_permutation(
-            expected, published.transfer_plan.splits.at(2)));
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, transfers.splits.at(2)));
     }
 
     TEST(JitAllocationPublication, DifferentBundlesContributeOneParallelSwap)
@@ -216,12 +219,13 @@ namespace cl::jit::regalloc
                      {}});
         const auto result = assign(test::target, problem, uniform);
         ASSERT_TRUE(result);
-        const auto published = test::publish_and_check(problem, *result);
-        ASSERT_EQ(1u, published.transfer_plan.splits.size());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        ASSERT_EQ(1u, transfers.splits.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1},
                                         {GPR64Tagged, x1, x0}};
-        EXPECT_TRUE(std::ranges::is_permutation(
-            expected, published.transfer_plan.splits.at(2)));
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, transfers.splits.at(2)));
     }
 
     TEST(JitAllocationPublication, IndependentDefinitionsAndIdentityNeedNoMoves)
@@ -242,10 +246,11 @@ namespace cl::jit::regalloc
         const auto result =
             assign(test::target, problem, uniform, std::move(state));
         ASSERT_TRUE(result);
-        const auto published = test::publish_and_check(problem, *result);
-        EXPECT_EQ(3u, published.occurrence_assignments.size());
-        EXPECT_TRUE(published.transfer_plan.splits.empty());
-        EXPECT_TRUE(published.transfer_plan.edges.empty());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        EXPECT_EQ(3u, locations.size());
+        EXPECT_TRUE(transfers.splits.empty());
+        EXPECT_TRUE(transfers.edges.empty());
     }
 
     TEST(JitAllocationPublication, DistinctAreasNeedSplitAndEdgeTransfers)
@@ -274,12 +279,13 @@ namespace cl::jit::regalloc
             assign(test::target, problem, uniform, std::move(state));
         ASSERT_TRUE(result);
 
-        const auto published = test::publish_and_check(problem, *result);
-        EXPECT_EQ(published.occurrence_assignments.at(def), incoming);
-        EXPECT_EQ(published.occurrence_assignments.at(argument), outgoing);
-        EXPECT_EQ(published.occurrence_assignments.at(parameter), incoming);
-        EXPECT_EQ(1u, published.transfer_plan.splits.size());
-        EXPECT_EQ(1u, published.transfer_plan.edges.size());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        EXPECT_EQ(locations.at(def), incoming);
+        EXPECT_EQ(locations.at(argument), outgoing);
+        EXPECT_EQ(locations.at(parameter), incoming);
+        EXPECT_EQ(1u, transfers.splits.size());
+        EXPECT_EQ(1u, transfers.edges.size());
     }
 
     TEST(JitAllocationPublication, LoopBackedgeSwapsOverlappingRanges)
@@ -297,11 +303,12 @@ namespace cl::jit::regalloc
         ASSERT_EQ(2u, problem.bundles.size());
         const auto result = assign(test::target, problem, uniform);
         ASSERT_TRUE(result);
-        const auto published = test::publish_and_check(problem, *result);
-        ASSERT_EQ(1u, published.transfer_plan.edges.size());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        ASSERT_EQ(1u, transfers.edges.size());
         const ParallelTransfer expected{{GPR64Raw, x0, x1}, {GPR64Raw, x1, x0}};
-        EXPECT_TRUE(std::ranges::is_permutation(
-            expected, published.transfer_plan.edges.at(back)));
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, transfers.edges.at(back)));
     }
 
     TEST(JitAllocationPublication, RepeatedArgumentsOmitOnlyTheCoalescedBinding)
@@ -323,12 +330,13 @@ namespace cl::jit::regalloc
         ASSERT_EQ(3u, problem.bundles.size());
         const auto result = assign(test::target, problem, uniform);
         ASSERT_TRUE(result);
-        const auto published = test::publish_and_check(problem, *result);
-        ASSERT_EQ(1u, published.transfer_plan.edges.size());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        ASSERT_EQ(1u, transfers.edges.size());
         const ParallelTransfer expected{{GPR64Tagged, x0, x1},
                                         {GPR64Tagged, x0, x2}};
-        EXPECT_TRUE(std::ranges::is_permutation(
-            expected, published.transfer_plan.edges.at(edge)));
+        EXPECT_TRUE(
+            std::ranges::is_permutation(expected, transfers.edges.at(edge)));
     }
 
     TEST(JitAllocationPublication, SplitPackedEndpointsMoveOnlyOnTheirEdge)
@@ -352,10 +360,11 @@ namespace cl::jit::regalloc
         const auto result =
             assign(test::target, problem, uniform, std::move(state));
         ASSERT_TRUE(result);
-        const auto published = test::publish_and_check(problem, *result);
-        EXPECT_TRUE(published.transfer_plan.splits.empty());
-        ASSERT_EQ(1u, published.transfer_plan.edges.size());
+        const auto [locations, transfers] =
+            test::publish_and_check(problem, *result);
+        EXPECT_TRUE(transfers.splits.empty());
+        ASSERT_EQ(1u, transfers.edges.size());
         EXPECT_EQ((ParallelTransfer{{GPR64Raw, x0, x1}}),
-                  published.transfer_plan.edges.at(taken));
+                  transfers.edges.at(taken));
     }
 }  // namespace cl::jit::regalloc

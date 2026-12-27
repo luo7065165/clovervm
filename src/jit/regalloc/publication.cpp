@@ -1,5 +1,6 @@
 #include "jit/regalloc/publication.h"
 
+#include "jit/control_flow_graph.h"
 #include "jit/regalloc/assignment.h"
 #include "jit/regalloc/packing.h"
 #include "jit/transfer_storage.h"
@@ -8,6 +9,7 @@
 #include <cassert>
 #include <cstddef>
 #include <optional>
+#include <utility>
 
 namespace cl::jit::regalloc
 {
@@ -55,24 +57,23 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
-    RegisterAllocationPlan publish(const PackedProblem &problem,
-                                   const RegisterAllocationResult &assigned,
-                                   std::span<const ReferenceMapSite> sites,
-                                   size_t reference_map_count)
+    RegisterTransferPlan publish_slices(
+        const PackedProblem &problem, const RegisterAllocationResult &assigned,
+        std::span<const ReferenceMapSite> sites,
+        OccurrenceAssignments &locations, std::span<ReferenceMap> maps)
     {
         assert(std::ranges::is_sorted(sites, {}, &ReferenceMapSite::position));
         size_t count = 0;
         for(const Bundle &bundle: problem.bundles)
             count += bundle.occurrences.size();
 
-        RegisterAllocationPlan result;
-        result.reference_maps.resize(reference_map_count);
-        assert(std::ranges::all_of(
-            sites, [reference_map_count](const ReferenceMapSite &site) {
-                return site.position == early(site.position) &&
-                       site.id.value() < reference_map_count;
-            }));
-        result.occurrence_assignments.reserve(count);
+        RegisterTransferPlan transfers;
+        assert(locations.empty());
+        assert(std::ranges::all_of(sites, [maps](const ReferenceMapSite &site) {
+            return site.position == early(site.position) &&
+                   site.id.value() < maps.size();
+        }));
+        locations.reserve(count);
         for(size_t i = 0; i < problem.bundles.size(); ++i)
         {
             const BundleId bundle_id(static_cast<uint32_t>(i));
@@ -84,15 +85,15 @@ namespace cl::jit::regalloc
                 const PhysicalLocation location = assigned.location(id);
                 // A transfer-only slice can carry a root without occurrences.
                 if(!sites.empty() && bundle.type == AllocationType::GPR64Tagged)
-                    publish_roots(sites, result.reference_maps, bundle,
-                                  assigned.coverage(id), location);
+                    publish_roots(sites, maps, bundle, assigned.coverage(id),
+                                  location);
 
                 for(OccurrenceIndex i = bounds.begin_idx; i < bounds.end_idx;
                     ++i)
                 {
                     const OccurrenceAnchor anchor =
                         bundle.occurrences[i].anchor;
-                    result.occurrence_assignments.emplace(anchor, location);
+                    locations.emplace(anchor, location);
                     // Each binding is indexed at both ends. Publish it only
                     // from the argument, even when packing merged the ranges.
                     if(anchor.kind() != OccurrenceAnchor::Kind::EdgeArgument)
@@ -100,8 +101,8 @@ namespace cl::jit::regalloc
                     for(const IncidentConnection &binding:
                         bundle.incident(i, i + 1))
                     {
-                        add_transfer(result.transfer_plan.edges,
-                                     anchor.edge_id(), bundle.type, location,
+                        add_transfer(transfers.edges, anchor.edge_id(),
+                                     bundle.type, location,
                                      assigned.location(binding.other));
                     }
                 }
@@ -111,14 +112,31 @@ namespace cl::jit::regalloc
                 if(bounds.incoming)
                 {
                     assert(source && source->position == *bounds.incoming);
-                    add_transfer(result.transfer_plan.splits, *bounds.incoming,
+                    add_transfer(transfers.splits, *bounds.incoming,
                                  bundle.type, source->location, location);
                 }
                 if(bounds.outgoing)
                     source = SplitSource{*bounds.outgoing, location};
             }
         }
-        assert(result.occurrence_assignments.size() == count);
+        assert(locations.size() == count);
+        return transfers;
+    }
+
+    RegisterAllocation publish(const ControlFlowGraph &graph,
+                               const PackedProblem &problem,
+                               const RegisterAllocationResult &assigned,
+                               std::span<const ReferenceMapSite> sites)
+    {
+        RegisterAllocation result;
+        result.reference_maps.resize(graph.reference_map_count());
+        RegisterTransferPlan transfers = publish_slices(
+            problem, assigned, sites, result.occurrence_assignments,
+            result.reference_maps);
+        result.transfer_schedule = RegisterTransferSchedule::attach_transfers(
+            graph, std::move(transfers));
+        result.managed_frame_spill_extent =
+            assigned.managed_frame_spill_extent();
         return result;
     }
 }  // namespace cl::jit::regalloc

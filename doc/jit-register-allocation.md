@@ -2780,13 +2780,18 @@ its two indices coincide.
 
 ## Publishing the result
 
-[C++ publication](../src/jit/regalloc/publication.cpp) walks the active
-slices of each bundle in partition order. In one traversal it builds the
-[occurrence map](#occurrence-assignments) and the `RegisterTransferPlan`.
-The plan holds [split transfers](#reconstructing-split-transfers-in-one-pass)
-by numerical position and edge transfers by edge ID. The driver
-[attaches](#transfer-placement) the plan to the original graph to produce
-the schedule consumed by the materializer.
+[C++ publication](../src/jit/regalloc/publication.cpp) returns
+`RegisterAllocation` directly. In one traversal of the active slices in
+partition order, `publish_slices` fills the [occurrence map](#occurrence-assignments)
+and [reference maps](jit-reference-maps.md#root-selection-during-publication)
+and returns a `RegisterTransferPlan`. The plan groups
+[split transfers](#reconstructing-split-transfers-in-one-pass) by numerical
+position and edge transfers by edge ID. The differential runner compares
+these groups with Lean without constructing a graph.
+
+In the JIT, `publish` [attaches](#transfer-placement) these transfers to
+the original graph by ID and records the spill extent. The materializer
+consumes the resulting schedule.
 
 For each `EdgeArgument`, visit its [incident entries](#finalizing-bundles).
 The current slice supplies the source location. Look up the

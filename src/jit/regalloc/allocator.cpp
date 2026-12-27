@@ -21,14 +21,8 @@ namespace cl::jit::regalloc
 
         RegisterAllocationResult result =
             CL_TRY(assign(target, problem, frequencies));
-        RegisterAllocationPlan plan = publish(
-            problem, result, reference_map_sites, graph.reference_map_count());
         return Result<RegisterAllocation, RegisterAllocationError>::ok(
-            {std::move(plan.occurrence_assignments),
-             RegisterTransferSchedule::attach_transfers(
-                 graph, std::move(plan.transfer_plan)),
-             std::move(plan.reference_maps),
-             result.managed_frame_spill_extent()});
+            publish(graph, problem, result, reference_map_sites));
     }
 
     Result<RegisterAllocatedCFG, RegisterAllocationError>

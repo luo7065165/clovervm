@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 #include <variant>
 
 namespace cl::jit::regalloc::test
@@ -138,22 +139,24 @@ namespace cl::jit::regalloc::test
         }
     }  // namespace
 
-    RegisterAllocationPlan
+    std::pair<OccurrenceAssignments, RegisterTransferPlan>
     publish_and_check(const PackedProblem &problem,
                       const RegisterAllocationResult &assigned)
     {
-        RegisterAllocationPlan result = publish(problem, assigned, {}, 0);
-        for(const auto &[position, phase]: result.transfer_plan.splits)
+        OccurrenceAssignments locations;
+        RegisterTransferPlan transfers =
+            publish_slices(problem, assigned, {}, locations, {});
+        for(const auto &[position, phase]: transfers.splits)
         {
             SCOPED_TRACE(testing::Message() << "split at " << position);
             check_parallel_transfer(phase);
         }
-        for(const auto &[edge, phase]: result.transfer_plan.edges)
+        for(const auto &[edge, phase]: transfers.edges)
         {
             SCOPED_TRACE(testing::Message() << "edge " << edge.value());
             check_parallel_transfer(phase);
         }
-        return result;
+        return {std::move(locations), std::move(transfers)};
     }
 
     void check_assignment(const AllocationTarget &target,

@@ -153,7 +153,8 @@ namespace
     }
 
     Json encode_publication(const LiveRangeScan &scan,
-                            const RegisterAllocationPlan &plan,
+                            const OccurrenceAssignments &locations,
+                            const RegisterTransferPlan &plan,
                             const std::vector<cl::jit::StackExtent> &cells)
     {
         Json occurrences = Json::array();
@@ -161,10 +162,9 @@ namespace
             for(const Occurrence &o: range.occurrences)
                 occurrences.push_back(
                     {differential::encode_anchor(o.anchor),
-                     differential::encode_location(
-                         cells, range.type,
-                         plan.occurrence_assignments.at(o.anchor))});
-        if(occurrences.size() != plan.occurrence_assignments.size())
+                     differential::encode_location(cells, range.type,
+                                                   locations.at(o.anchor))});
+        if(occurrences.size() != locations.size())
             throw std::logic_error("unexpected published occurrence");
 
         const auto moves = [&](const cl::jit::ParallelTransfer &transfers) {
@@ -177,11 +177,11 @@ namespace
             return result;
         };
         Json splits = Json::array();
-        for(const auto &[position, transfers]: plan.transfer_plan.splits)
+        for(const auto &[position, transfers]: plan.splits)
             splits.push_back(
                 {{"position", position}, {"moves", moves(transfers)}});
         Json edges = Json::array();
-        for(const auto &[edge, transfers]: plan.transfer_plan.edges)
+        for(const auto &[edge, transfers]: plan.edges)
             edges.push_back(
                 {{"edge", edge.value()}, {"moves", moves(transfers)}});
         return {{"occurrences", std::move(occurrences)},
@@ -212,8 +212,11 @@ namespace
                              problem.frequencies, std::move(state));
         if(!result)
             throw std::logic_error("completed fixture failed to publish");
-        report["publication"] = encode_publication(
-            problem.scan, publish(problem.packed, *result, {}, 0), cells);
+        OccurrenceAssignments locations;
+        const RegisterTransferPlan transfers =
+            publish_slices(problem.packed, *result, {}, locations, {});
+        report["publication"] =
+            encode_publication(problem.scan, locations, transfers, cells);
     }
 
     bool apply_action(const differential::Problem &problem,

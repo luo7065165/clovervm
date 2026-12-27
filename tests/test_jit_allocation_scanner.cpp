@@ -261,11 +261,11 @@ namespace cl::jit::regalloc
             const auto result = assign(target, problem, frequencies);
             ASSERT_TRUE(result);
             const auto &assigned = *result;
-            auto publication = test::publish_and_check(problem, assigned);
+            auto [locations, transfers] =
+                test::publish_and_check(problem, assigned);
             check_published_occurrences(scanned.scan, problem, assigned,
-                                        publication.occurrence_assignments);
-            check_transfer_sequences(graph,
-                                     std::move(publication.transfer_plan));
+                                        locations);
+            check_transfer_sequences(graph, std::move(transfers));
         }
     }  // namespace
 
@@ -1039,9 +1039,9 @@ namespace cl::jit::regalloc
             const auto result = assign(target, problem, frequencies);
             ASSERT_TRUE(result);
             const auto &assigned = *result;
-            auto publication = test::publish_and_check(problem, assigned);
-            check_published_occurrences(scan, problem, assigned,
-                                        publication.occurrence_assignments);
+            auto [locations, transfers] =
+                test::publish_and_check(problem, assigned);
+            check_published_occurrences(scan, problem, assigned, locations);
 
             // With no connections, the entire bundle belongs to this
             // definition.
@@ -1078,10 +1078,8 @@ namespace cl::jit::regalloc
                 ASSERT_EQ(StackLocationKind::SpillSlot, slot.kind());
                 const auto &bounds = assigned.bounds(slice);
                 ASSERT_TRUE(bounds.incoming && bounds.outgoing);
-                const auto &stores =
-                    publication.transfer_plan.splits.at(*bounds.incoming);
-                const auto &loads =
-                    publication.transfer_plan.splits.at(*bounds.outgoing);
+                const auto &stores = transfers.splits.at(*bounds.incoming);
+                const auto &loads = transfers.splits.at(*bounds.outgoing);
                 EXPECT_TRUE(std::ranges::any_of(stores, [&](const Transfer &t) {
                     return t.type == type && t.destination == location &&
                            t.source.is_register();
@@ -1094,8 +1092,7 @@ namespace cl::jit::regalloc
                 EXPECT_LE(-int64_t(slot.byte_offset()),
                           int64_t(assigned.managed_frame_spill_extent()) *
                               int64_t(sizeof(Value)));
-                check_transfer_sequences(graph,
-                                         std::move(publication.transfer_plan));
+                check_transfer_sequences(graph, std::move(transfers));
                 return;
             }
             FAIL() << "Live value has no slice across the call clobbers";
