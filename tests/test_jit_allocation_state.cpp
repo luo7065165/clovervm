@@ -1,6 +1,6 @@
 #include "bytecode/code_object.h"
 #include "jit/regalloc/allocation_state.h"
-#include "jit/regalloc/allocator_internal.h"
+#include "jit/regalloc/assignment.h"
 #include "jit/regalloc/split.h"
 #include "jit/transfer_storage.h"
 
@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -218,28 +219,36 @@ namespace cl::jit::regalloc
     TEST(JitAllocationState, ManagedFrameExtentCountsValueSlotsAndPadding)
     {
         using enum AllocationType;
-        AssignedProblem assigned{{}, AllocationState(0), {}};
-        SpillRegion &region = assigned.state.spill_region;
-        EXPECT_EQ(0u, assigned.managed_frame_spill_extent());
+        SpillRegion region(0);
+        const auto extent = [&] {
+            AllocationState state(region.boundary());
+            return assign(test::target, {}, {}, std::move(state))
+                .value()
+                .managed_frame_spill_extent();
+        };
+        EXPECT_EQ(0u, extent());
 
         const auto first = region.allocate(GPR64Tagged);
         ASSERT_TRUE(first);
-        EXPECT_EQ(1u, assigned.managed_frame_spill_extent());
+        EXPECT_EQ(1u, extent());
         EXPECT_EQ(*first, region.slot(SIMD64, 0));
-        EXPECT_EQ(1u, assigned.managed_frame_spill_extent());
+        EXPECT_EQ(1u, extent());
 
         // Alignment leaves eight bytes between the two spills.
         ASSERT_TRUE(region.allocate(SIMD128));
-        EXPECT_EQ(4u, assigned.managed_frame_spill_extent());
+        EXPECT_EQ(4u, extent());
         ASSERT_TRUE(region.allocate(SIMD64));
-        EXPECT_EQ(5u, assigned.managed_frame_spill_extent());
+        EXPECT_EQ(5u, extent());
     }
 
     TEST(JitAllocationState, ManagedFrameExtentAtLowestByteOffset)
     {
         constexpr int32_t lowest = std::numeric_limits<int32_t>::min();
-        AssignedProblem assigned{{}, AllocationState(lowest), {}};
-        EXPECT_EQ(268435456u, assigned.managed_frame_spill_extent());
+        AllocationState state(lowest);
+        const auto result = assign(test::target, {}, {}, std::move(state));
+        ASSERT_TRUE(result);
+        EXPECT_EQ(lowest, result.value().spill_boundary());
+        EXPECT_EQ(268435456u, result.value().managed_frame_spill_extent());
     }
 
     TEST(JitAllocationState, FreshSpillsGrowDownwardWithAlignment)

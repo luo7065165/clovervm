@@ -3,6 +3,7 @@
 #include "jit/regalloc/place.h"
 #include "jit/regalloc/placement_search.h"
 #include "jit/regalloc/split_strategy.h"
+#include "object_model/value.h"
 
 #include <cassert>
 #include <queue>
@@ -140,4 +141,30 @@ namespace cl::jit::regalloc
         return ReturnType::ok();
     }
 
+    Result<RegisterAllocationResult, RegisterAllocationError>
+    assign(const AllocationTarget &target, const PackedProblem &problem,
+           std::span<const Frequency> frequencies, AllocationState &&state)
+    {
+        using ReturnType =
+            Result<RegisterAllocationResult, RegisterAllocationError>;
+        CL_TRY(run_strategy(target, problem, frequencies, state));
+        return ReturnType::ok(RegisterAllocationResult(std::move(state)));
+    }
+
+    Result<RegisterAllocationResult, RegisterAllocationError>
+    assign(const AllocationTarget &target, const PackedProblem &problem,
+           std::span<const Frequency> frequencies)
+    {
+        AllocationState state = initial_allocation_state(target, problem, 0);
+        return assign(target, problem, frequencies, std::move(state));
+    }
+
+    uint32_t RegisterAllocationResult::managed_frame_spill_extent() const
+    {
+        // Widen before negating because the lowest valid offset is INT32_MIN.
+        constexpr int64_t slot_size = sizeof(Value);
+        const int64_t bytes = -int64_t(spill_boundary_);
+        assert(bytes >= 0 && bytes % slot_size == 0);
+        return static_cast<uint32_t>(bytes / slot_size);
+    }
 }  // namespace cl::jit::regalloc

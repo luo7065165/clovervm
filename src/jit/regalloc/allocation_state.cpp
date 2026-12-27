@@ -1,5 +1,6 @@
 #include "jit/regalloc/allocation_state.h"
 
+#include "jit/regalloc/assignment.h"
 #include "jit/regalloc/split.h"
 #include "runtime/fatal.h"
 
@@ -93,17 +94,35 @@ namespace cl::jit::regalloc
         return std::ranges::lower_bound(ids, key(id), {}, key) - ids.begin();
     }
 
+    namespace
+    {
+        SliceId find_owning_slice(const std::vector<Slice> &slices,
+                                  const BundlePartition &partition,
+                                  OccurrenceIndex index)
+        {
+            const auto &ids = partition.slices;
+            // The first exclusive end past the occurrence skips any empty
+            // slices.
+            const auto it =
+                std::ranges::upper_bound(ids, index, {}, [&](SliceId id) {
+                    return slices[id.value()].bounds.end_idx;
+                });
+            assert(it != ids.end());
+            assert(slices[it->value()].bounds.begin_idx <= index);
+            return *it;
+        }
+    }  // namespace
+
     SliceId AllocationState::owning_slice(BundleOccurrence ref) const
     {
-        const auto &ids = partition(ref.bundle).slices;
-        // The first exclusive end past the occurrence skips any empty slices.
-        const auto it =
-            std::ranges::upper_bound(ids, ref.index, {}, [&](SliceId id) {
-                return slice(id).bounds.end_idx;
-            });
-        assert(it != ids.end());
-        assert(slice(*it).bounds.begin_idx <= ref.index);
-        return *it;
+        return find_owning_slice(slices, partition(ref.bundle), ref.index);
+    }
+
+    PhysicalLocation
+    RegisterAllocationResult::location(BundleOccurrence ref) const
+    {
+        return location(
+            find_owning_slice(slices_, partition(ref.bundle), ref.index));
     }
 
     SliceId AllocationState::add_slice(Slice slice)

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace cl::jit::regalloc
@@ -150,7 +151,8 @@ namespace cl::jit::regalloc
         ASSERT_FALSE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
-        const auto result = run_strategy(test::target, problem, uniform, state);
+        const auto result =
+            assign(test::target, problem, uniform, std::move(state));
         ASSERT_FALSE(result);
         EXPECT_EQ(RegisterAllocationError::UnsatisfiableRegisterConstraints,
                   result.error());
@@ -169,7 +171,8 @@ namespace cl::jit::regalloc
         ASSERT_TRUE(feasible(test::target, scan));
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, INT32_MIN);
-        const auto result = run_strategy(test::target, problem, uniform, state);
+        const auto result =
+            assign(test::target, problem, uniform, std::move(state));
         ASSERT_FALSE(result);
         EXPECT_EQ(RegisterAllocationError::FrameOffsetOverflow, result.error());
         EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
