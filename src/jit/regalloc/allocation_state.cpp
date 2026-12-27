@@ -2,7 +2,6 @@
 
 #include "jit/regalloc/assignment.h"
 #include "jit/regalloc/split.h"
-#include "runtime/fatal.h"
 
 #include <algorithm>
 #include <cassert>
@@ -128,8 +127,7 @@ namespace cl::jit::regalloc
     SliceId AllocationState::add_slice(Slice slice)
     {
         assert(slices.size() == slice_assignments.size());
-        if(!std::in_range<uint32_t>(slices.size()))
-            fatal("JIT slice ID overflow");
+        assert(std::in_range<uint32_t>(slices.size()));
         const SliceId id(static_cast<uint32_t>(slices.size()));
         slices.push_back(std::move(slice));
         slice_assignments.push_back(std::nullopt);

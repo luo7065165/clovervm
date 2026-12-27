@@ -181,8 +181,7 @@ namespace cl::jit::regalloc
             fatal("JIT allocator use has no definition in this block");
         const LiveRangeId id = it->second;
         auto &occurrences = result_.scan.live_ranges[id.value()].occurrences;
-        if(!std::in_range<OccurrenceIndex>(occurrences.size()))
-            fatal("too many JIT live range occurrences");
+        assert(std::in_range<OccurrenceIndex>(occurrences.size()));
         const auto index = static_cast<OccurrenceIndex>(occurrences.size());
         occurrences.push_back(
             {position, OccurrenceKind::Use, anchor, requirement});
