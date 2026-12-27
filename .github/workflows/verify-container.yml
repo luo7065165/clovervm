@@ -1,0 +1,34 @@
+name: Container repr verification
+on:
+  push:
+    branches: [verify/container-repr-180]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Select Clang and install Ninja
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ninja-build zlib1g-dev
+          for v in 22 21 20 19 18; do
+            if command -v clang++-$v; then
+              echo "CXX=clang++-$v" >> "$GITHUB_ENV"
+              echo "CC=clang-$v" >> "$GITHUB_ENV"
+              break
+            fi
+          done
+      - name: Configure Debug
+        run: cmake -S . -B build-debug -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_COMPILER="$CXX" -DCMAKE_C_COMPILER="$CC"
+      - name: Build and run cycle cases
+        run: |
+          ninja -C build-debug -j4 clovervm
+          python3 tests/python/container_repr_cycles.py
+          build-debug/src/clovervm tests/python/container_repr_cycles.py
+      - name: Build and check
+        run: ninja -C build-debug -j4 all check
