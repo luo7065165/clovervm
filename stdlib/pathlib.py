@@ -16,20 +16,6 @@ def _replacement_text(value, argument):
     return str.__str__(value)
 
 
-def _check_text_options(encoding, errors, newline):
-    # Reject malformed option strings before opening, which can block on a FIFO.
-    options = (("encoding", encoding), ("errors", errors), ("newline", newline))
-    for entry in options:
-        name = entry[0]
-        option = entry[1]
-        if option is None:
-            continue
-        if not isinstance(option, str):
-            raise TypeError(name + " must be str or None")
-        if str.__contains__(option, "\x00"):
-            raise ValueError("embedded null character")
-
-
 def _common_prefix_length(tail, base_tail):
     limit = min(len(tail), len(base_tail))
     for index in range(limit):
@@ -134,6 +120,9 @@ class PurePosixPath:
 
     def __str__(self):
         return self._path
+
+    def __fspath__(self):
+        return str(self)
 
     def as_posix(self):
         text = str(self)
@@ -304,72 +293,35 @@ class Path(PurePosixPath):
         st = os.path._stat_or_none(os.lstat, path)
         return st is not None and stat.S_ISREG(st[stat.ST_MODE])
 
-    def read_bytes(self):
-        """Read the file in binary mode and close it."""
+    def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        """Open this path through the shared stream factory."""
         import io
 
-        raw = io.FileIO(str(self), "rb")
-        try:
-            return raw.readall()
-        finally:
-            raw.close()
+        return io.open(self, mode, buffering, encoding, errors, newline)
+
+    def read_bytes(self):
+        """Read the file in binary mode and close it."""
+        with self.open(mode="rb", buffering=0) as stream:
+            return stream.readall()
 
     def write_bytes(self, data):
         """Write binary data, close the file, and return the byte count."""
-        import io
-
         # Validate and snapshot mutable input before rendering or opening the path.
         if isinstance(data, bytearray):
             data = bytes(data)
         elif not isinstance(data, bytes):
             raise TypeError("write_bytes() requires bytes or bytearray")
 
-        raw = io.FileIO(str(self), "wb")
-        try:
-            writer = io.BufferedWriter(raw)
-        except BaseException:
-            raw.close()
-            raise
-        try:
-            return writer.write(data)
-        finally:
-            writer.close()
+        with self.open(mode="wb") as stream:
+            return stream.write(data)
 
     def read_text(self, encoding=None, errors=None, newline=None):
-        import io
-
-        _check_text_options(encoding, errors, newline)
-        raw = io.FileIO(str(self), "r")
-        try:
-            text = io.TextIOWrapper(io.BufferedReader(raw), encoding, errors, newline)
-        except BaseException:
-            raw.close()
-            raise
-        try:
-            return text.read()
-        finally:
-            text.close()
+        with self.open(mode="r", encoding=encoding, errors=errors, newline=newline) as stream:
+            return stream.read()
 
     def write_text(self, data, encoding=None, errors=None, newline=None):
         """Write text, close the file, and return the character count."""
-        import io
-
         if not isinstance(data, str):
             raise TypeError("write_text() requires str")
-        _check_text_options(encoding, errors, newline)
-
-        raw = io.FileIO(str(self), "wb")
-        try:
-            writer = io.BufferedWriter(raw)
-        except BaseException:
-            raw.close()
-            raise
-        try:
-            text = io.TextIOWrapper(writer, encoding, errors, newline)
-        except BaseException:
-            writer.close()
-            raise
-        try:
-            return text.write(data)
-        finally:
-            text.close()
+        with self.open(mode="w", encoding=encoding, errors=errors, newline=newline) as stream:
+            return stream.write(data)

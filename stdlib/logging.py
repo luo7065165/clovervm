@@ -213,20 +213,7 @@ class FileHandler(StreamHandler):
         mode = str.__str__(mode)
         if mode not in ("a", "w", "x"):
             raise ValueError("FileHandler mode must be 'a', 'w', or 'x'")
-        # Reject malformed arguments before opening a potentially destructive mode.
-        for option in (self.encoding, self.errors):
-            if option is not None:
-                if not isinstance(option, str):
-                    raise TypeError("encoding and errors must be strings or None")
-                if str.__contains__(option, "\x00"):
-                    raise ValueError("embedded null character")
-        raw = io.FileIO(self.baseFilename, mode)
-        try:
-            buffer = io.BufferedWriter(raw)
-            return io.TextIOWrapper(buffer, self.encoding, self.errors)
-        except BaseException:
-            raw.close()
-            raise
+        return io.open(self.baseFilename, mode, encoding=self.encoding, errors=self.errors)
 
     def _open_stream(self):
         stream = self._open()

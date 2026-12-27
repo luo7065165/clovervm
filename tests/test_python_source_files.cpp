@@ -827,7 +827,7 @@ TEST(HeavyPythonSourceFiles, FileIOSurvivesEverySafepointReclamation)
 {
     for(const char *path:
         {"tests/python/file_io.py", "tests/python/file_io_subclasses.py",
-         "tests/python/file_io_readinto.py"})
+         "tests/python/file_io_readinto.py", "tests/python/test_io_open.py"})
     {
         std::wstring source = read_source_file(path);
         cl::test::VmTestContext context;
