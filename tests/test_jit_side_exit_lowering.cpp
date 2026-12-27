@@ -2,7 +2,6 @@
 
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "jit/machine_ssa_lowering_internal.h"
 #include "jit_managed_call_test_support.h"
 #include "object_model/validity_cell.h"
 #include "runtime/trusted_handler.h"
@@ -215,32 +214,30 @@ namespace cl::jit
                   region.instruction_at(2).kind());
     }
 
-    TEST(JitSideExitLowering,
-         RejectsANonTransitionInstructionSelectedForSinking)
+    TEST(JitSideExitLowering, KeepsSnapshotOnlyMoveAsSideExitArgument)
     {
-        EXPECT_DEATH(
-            ([] {
-                CompilationSession session{test::compiler_thread()};
-                auto builder = GraphBuilder::core(session);
-                Block *entry = builder.emplace_block();
-                ParameterInstruction parameter =
-                    builder.emplace_parameter<ParameterInstruction>(entry);
-                MovInstruction move =
-                    builder.emplace_instruction<MovInstruction>(
-                        entry, TaggedValueRef(parameter));
-                std::array<ProgramValueRef, 1> captured = {
-                    ProgramValueRef(move)};
-                SnapshotInstruction snapshot =
-                    builder.emplace_instruction<SnapshotInstruction>(
-                        entry, captured, BytecodePCOffset{19});
-                builder.emplace_instruction<ResumeInInterpreterInstruction>(
-                    entry, SnapshotRef(snapshot));
-                ControlFlowGraph *graph = builder.finalize();
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        ParameterInstruction parameter =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        MovInstruction move = builder.emplace_instruction<MovInstruction>(
+            entry, TaggedValueRef(parameter));
+        std::array captured = {ProgramValueRef(move)};
+        SnapshotInstruction snapshot =
+            builder.emplace_instruction<SnapshotInstruction>(
+                entry, captured, BytecodePCOffset{19});
+        builder.emplace_instruction<ResumeInInterpreterInstruction>(
+            entry, SnapshotRef(snapshot));
+        ControlFlowGraph *graph = builder.finalize();
 
-                (void)detail::plan_side_exit_lowering(
-                    *graph, {snapshot.id(), move.id()});
-            }()),
-            "not eligible for side-exit sinking");
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(2u, entry->instructions().size());
+        EXPECT_EQ(move.id(), entry->instruction_at(0).id());
+        auto owner = entry->instruction_at(1)
+                         .as<ResumeInInterpreterWithSideExitInstruction>();
+        ASSERT_EQ(1u, owner.side_exit_arguments().size());
+        EXPECT_EQ(move.id(), owner.side_exit_arguments()[0].instruction_id());
     }
 
     TEST(JitSideExitLowering, DoesNotSelectBoxF64WithAnExecutableUse)
@@ -323,31 +320,6 @@ namespace cl::jit
         ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_EQ(box.id(), entry->instruction_at(0).id());
-    }
-
-    TEST(JitSideExitLowering, RejectsASelectedSnapshotWithAnExecutableUse)
-    {
-        EXPECT_DEATH(
-            ([] {
-                CompilationSession session{test::compiler_thread()};
-                auto builder = GraphBuilder::core(session);
-                Block *entry = builder.emplace_block();
-                ParameterInstruction parameter =
-                    builder.emplace_parameter<ParameterInstruction>(entry);
-                std::array<ProgramValueRef, 1> captured = {
-                    ProgramValueRef(parameter)};
-                SnapshotInstruction snapshot =
-                    builder.emplace_instruction<SnapshotInstruction>(
-                        entry, captured, BytecodePCOffset{23});
-                builder.emplace_instruction<CheckNotImplementedInstruction>(
-                    entry, TaggedValueRef(parameter), SnapshotRef(snapshot));
-                builder.emplace_instruction<BareReturnInstruction>(
-                    entry, TaggedValueRef(parameter));
-                ControlFlowGraph *graph = builder.finalize();
-
-                (void)detail::plan_side_exit_lowering(*graph, {snapshot.id()});
-            }()),
-            "not retained by a side exit");
     }
 
     TEST(JitSideExitLowering, ReplacesInlineTagGuardAndRewritesItsResultUses)

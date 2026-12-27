@@ -297,7 +297,6 @@ add_library(libclovervm_objects OBJECT
     jit/machine_code_emitter.h
     jit/machine_ssa_lowering.cpp
     jit/machine_ssa_lowering.h
-    jit/machine_ssa_lowering_internal.h
     jit/platform_code_memory.h
     jit/physical_register.cpp
     jit/physical_register.h
