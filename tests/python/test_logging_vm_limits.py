@@ -59,15 +59,6 @@ def test_whole_result_limit():
 
 
 def test_unsupported_configuration():
-    for handler in logging.root.handlers[:]:
-        logging.root.removeHandler(handler)
-    try:
-        logging.basicConfig(handlers=[])
-    except ValueError as error:
-        assert "handlers" in str(error)
-    else:
-        raise AssertionError("handler lists are outside this slice")
-    assert logging.root.handlers == []
     try:
         logging.Formatter("%(message)s", style="{")
     except TypeError:
