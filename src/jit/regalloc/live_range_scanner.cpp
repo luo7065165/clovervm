@@ -90,6 +90,10 @@ namespace cl::jit::regalloc
             constraints.instruction_overrides())
         {
             override.validate(*graph.storage());
+            for(const Clobber &clobber: override.clobbers())
+                if(!constraints.target().valid_fixed(clobber.type,
+                                                     clobber.location))
+                    fatal("invalid JIT clobber location");
             if(!overrides_.emplace(override.instruction_id(), &override).second)
                 fatal("duplicate JIT allocation constraint override");
         }
@@ -222,27 +226,29 @@ namespace cl::jit::regalloc
                       OccurrenceAnchor::temporary(id, i), requirement_for(req));
         }
 
-        const RegisterSet &clobbers = constraints.clobbers();
-        if(clobbers.size() == 0)
-            return;
-        // Include fixed registers outside the allocatable pool.
-        size_t index = 0;
-        for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
-            for(uint8_t n = 0; n < PhysicalRegister::MaxRegistersPerClass; ++n)
-            {
-                const PhysicalRegister reg(cls, n);
-                if(clobbers.contains(reg))
-                    add_range(
-                        allocation_type_64(cls), late(position),
-                        OccurrenceAnchor::clobber(id, index++),
-                        LocationRequirement::fixed(PhysicalLocation::reg(reg)));
-            }
+        const auto &clobbers = constraints.clobbers();
+        for(size_t i = 0; i < clobbers.size(); ++i)
+        {
+            const Clobber &clobber = clobbers[i];
+            add_range(clobber.type, late(position),
+                      OccurrenceAnchor::clobber(id, i),
+                      LocationRequirement::fixed(clobber.location));
+        }
     }
 
     LiveRangeScanner::Status
     LiveRangeScanner::scan_instruction(Instruction instruction,
                                        Position position)
     {
+        // A poll has no operand or result occurrences.
+        if(instruction.may_enter_safepoint())
+        {
+            const ReferenceMapId id = instruction.reference_map_id();
+            if(id.value() >= graph_.reference_map_count())
+                fatal("invalid JIT reference map ID");
+            result_.reference_map_sites.push_back({position, id});
+        }
+
         const auto *override = take_override(instruction.id());
         if(instruction.kind() == InstructionKind::Snapshot)
             return Status::ok();
@@ -368,7 +374,7 @@ namespace cl::jit::regalloc
         {
             const auto *override = take_override(parameter.id());
             if(override && (!override->temporaries().empty() ||
-                            override->clobbers().size() != 0))
+                            !override->clobbers().empty()))
                 fatal(
                     "JIT block parameters cannot have temporaries or clobbers");
 

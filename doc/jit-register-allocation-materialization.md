@@ -73,7 +73,7 @@ reusing the input definition's register.
 bb0(%0@x0):
   x1 = mov x0
   x2 = mov x0
-  %1@x0 = trusted_handler_call [%0@x1, %0@x2] {handler = <trusted_handler>}
+  %1@x0 = no_safepoint_call [%0@x1, %0@x2] {target = <trusted_handler>}
   bare_return %1@x0
 ```
 
@@ -223,7 +223,7 @@ visible. The constructors distinguish logical identities. The target
 must still rule out physical aliases between the two categories.
 
 Within an allocation type, lookup and substitution match accesses by storage
-identity. Target metadata such as stack kind can travel with an operand
+identity. Target metadata such as a fixture index can travel with an operand
 without affecting the match. A storage match alone never authorizes
 retyping.
 
@@ -2157,8 +2157,8 @@ copy instructions.
 
 [Storage identity](../src/jit/transfer_storage.h) ignores register width
 and taggedness. For example, `w1` and `x1` interfere. A stack identity is
-the full byte extent. An eight-byte SIMD read and a tagged GPR write at
-offset zero refer to the same cell. A sixteen-byte access at zero would
+the area and full byte extent. An eight-byte SIMD read and a tagged GPR write at
+offset zero in one area refer to the same cell. A sixteen-byte access at zero would
 partially overlap it and is illegal anywhere in that uninterrupted
 sequence. Partial overlap could let a single read block several
 destinations, invalidating the [cycle argument](#breaking-cycles-and-reusing-loads).
@@ -2259,12 +2259,17 @@ Inserted copies have explicit locations and need no assignment lookup.
 
 ### Shared frame layout
 
-Every stack operand reaches materialization with a stack kind and a
-resolved signed 32-bit byte offset from the managed frame pointer.
-[Storage identity](../src/jit/transfer_storage.h) uses the byte range
-starting at that offset, with length given by the allocation type.
-Projection preserves the kind and byte offset for emission. Distinct
-spellings of the same extent therefore share dependencies.
+Every stack operand carries an area and a signed 32-bit byte offset from
+that area's base. [Storage identity](../src/jit/transfer_storage.h) includes
+the area and the byte range determined by the offset and access width.
+Projection retains both area and offset for emission.
+
+Allocator-generated copies may read frame-header cells. After composition
+and move resolution, [`emit_copies`](../src/jit/cfg_materializer.cpp) calls
+`fatal` if a store still targets `FrameHeader`. This catches both split
+and edge stores while allowing identity transfers to disappear. Explicit
+[link-register saves](../src/jit/aarch64_link_register_preservation.cpp)
+use a separate instruction.
 
 The [frame layout](jit-register-allocation.md#spill-slot-frame-layout)
 guarantees identical or disjoint cells. Half-open lifetimes allow a
@@ -2592,27 +2597,22 @@ and [C++ resolver tests](../tests/test_jit_materializer_resolver.cpp)
 exercise other widths before Machine projection. The generic proofs
 remain independent of AArch64 names and supported types.
 
-### Aliased stack slots in fixtures
+### Stack areas in fixtures
 
-The [slot table](../proofs/jit/materializer-differential-format.md#locations-and-configuration) requires unique
-`(kind, byte_offset)` pairs. For example,
+The [slot table](../proofs/jit/materializer-differential-format.md#locations-and-configuration)
+requires unique `(kind, byte_offset)` pairs. For example,
 
 ```json
 [
-  {"kind": "local_or_temporary", "byte_offset": -56},
-  {"kind": "spill_slot", "byte_offset": -56}
+  {"kind": "incoming_parameter", "byte_offset": 32},
+  {"kind": "outgoing_call_argument", "byte_offset": 32}
 ]
 ```
 
-| Purpose | Identity | Consequence |
-|---|---|---|
-| Dependency and uniqueness checks | Resolved extent | `dstack0` and `xstack1` occupy the same eight bytes. Writing both in a phase is invalid. |
-| Typed lookup | Extent and allocation type | `dstack0` and `dstack1` match. `xstack1` has a different type. |
-| Exact comparison | Prefix and original slot index | `{xstack1 ← x1, d0 ← dstack0}` must load from `dstack0` before storing to `xstack1`. |
-
-Lean retains the index on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)
-recovers it by kind and offset. Comparing the exact index detects
-substitution of an alias even when the storage effect is unchanged.
+A transfer from `xstack0` to `xstack1` must copy the value between areas.
+A transfer from `xstack0` to itself disappears. Lean retains the fixture index
+on the access. The [C++ projection](../tests/materializer_differential/projection.cpp)
+recovers it by kind and offset.
 
 ### Differential cases
 
@@ -2639,7 +2639,7 @@ targets with aliases AArch64 cannot express.
 | Joint optimality | Retain a dead load before an overwriting move. Refinement must pass and optimality must fail. Check that fan-out counts a shared origin once. |
 | Lean proof examples | Wrong first-read type with equal origins, overwritten scratch read before a save, and cancelling swaps |
 | Independent lowering | Compare joint and split lowering of cancelling exit and arm swaps. Show that serializing a single parallel swap without a save changes its effect. |
-| Slot aliases | Generate shared offsets across kinds. Exercise read-before-write order, composition through an alias and rejection of duplicate pairs and aliased destinations. |
+| Stack areas | Generate equal offsets across kinds. Check independent storage, copies between areas and rejection of duplicate pairs. |
 | Extents | Equal ranges with different classes, adjacent ranges, containment and partial overlap across phases, including cancelled writes |
 | Invalid inputs | Aliased destinations across classes, disagreeing incoming readers, mismatched intermediate reads even if later discarded, and mismatches spanning entry/before or exit/edge |
 

@@ -375,7 +375,7 @@ namespace cl::jit::regalloc
         const auto location =
             state.spill_region.slot(AllocationType::GPR64Raw, 0);
         expect_rejected(problem, state, gap, 0,
-                        StackExtent{location.stack().byte_offset(), 8});
+                        StackExtent{location.stack(), 8});
         expect_rejected(problem, state, gap, 0, SpillRequest{16, 0});
         ASSERT_TRUE(try_place(test::target, problem, state, gap, 0, slot));
         EXPECT_EQ(location,

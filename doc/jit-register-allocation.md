@@ -57,22 +57,30 @@ value flow from the final partition without replaying the loop.
 ### Driver interface
 
 Both [entry points](../src/jit/regalloc/allocator.h) require an unchanged,
-published `MachineSSA` graph. Fixed stack cells must have nonnegative byte
-offsets from FP and must be identical or disjoint. The [spill region](#spill-slot-frame-layout)
-grows down from zero. The driver relies on the backend to keep these regions
-separate.
+published `MachineSSA` graph. Fixed cells must be identical or disjoint
+within each stack area. Only the allocator creates [spill slots](#spill-slot-frame-layout).
+The backend ensures that distinct areas occupy disjoint memory in each frame.
 
 - `allocate_registers` returns `RegisterAllocation`. It owns the occurrence
-  map and transfer schedule keyed by original graph IDs, and reports the
-  spill extent in `Value` slots. The internal bundles and slices die here.
-- `allocate_and_materialize` consumes that schedule and returns
+  map, transfer schedule and [reference maps](jit-reference-maps.md#representation-and-ownership)
+  indexed by original graph IDs. It reports the spill extent in `Value`
+  slots. The internal bundles and slices die here.
+- `allocate_and_materialize` moves the reference maps into the Machine
+  graph, preserving unused indices and leaving MachineSSA unchanged.
+  It consumes the schedule and returns
   [`RegisterAllocatedCFG`](../src/jit/emission_assignments.h). The compilation
   session owns the rebuilt graph. The result keeps the spill extent and
   `EffectiveAssignments`, which owns the occurrence map and the ID overlay
   for rebuilt branches. The schedule can be discarded.
+- The [AArch64 constraint builder](../src/jit/aarch64_allocation_constraints.cpp)
+  records the maximum number of outgoing stack arguments in
+  `AllocationConstraints`. After materialization the [backend](../src/jit/aarch64_backend.cpp)
+  copies this count to `RegisterAllocatedCFG::outgoing_argument_slots`.
+  The count excludes alignment padding and is separate from the spill extent.
 
-The [driver errors](../src/jit/register_allocation_error.h) distinguish an
-unsupported scan (`UnsupportedEntryArity` or `UnsupportedSnapshotConsumer`),
+The [driver errors](../src/jit/register_allocation_error.h) distinguish
+unsupported arities (`UnsupportedEntryArity` and `UnsupportedNativeCallArity`),
+an unsupported scan (`UnsupportedSnapshotConsumer`),
 a blocked assignment (`UnsatisfiableRegisterConstraints`) and exhaustion
 of the signed byte-offset representation (`FrameOffsetOverflow`).
 
@@ -429,9 +437,10 @@ ordinary parallel set without a separate copy phase.
 
 ### Clobbers
 
-The scanner represents each clobber of register `r` as a **Late definition
-with `FixedLocation(r)` and no subsequent uses**. Its live range covers
-`[L, N)`.
+The backend supplies an ordered list of clobbers. Each entry names a
+physical location and its allocation type. For a register or fixed stack
+cell `p`, the scanner creates a **Late definition with `FixedLocation(p)`
+and no uses**. Its live range covers `[L, N)`.
 
 For example, a call may read `x1` Early and clobber it Late. The two
 intervals touch, so the input can use `x1`. A Late input or a value live
@@ -442,11 +451,13 @@ register from the clobber set. The [constraint validator](../src/jit/allocation_
 rejects a collision with a fixed result. The scanner records every supplied
 clobber, including registers outside the allocatable pool.
 
-The anchor pairs the instruction ID with the clobber index in register
-class and register number order. The fixed requirement identifies the
-register. The definition produces an arbitrary
-unused value and requires no emitted copy. Once isolated, it has the highest
-rank as an unsplittable fixed-location slice.
+The same timing lets a call read an outgoing argument Early and reserve
+its cell Late. An incoming parameter at the same offset belongs to a
+different area and remains available.
+
+The anchor pairs the instruction ID with the entry's index in the backend
+list. The definition requires no emitted copy. Once isolated, it has the
+highest rank as an unsplittable fixed-location slice.
 
 ### Forwarding guards
 
@@ -3036,7 +3047,7 @@ Map each used slot ID to one aligned byte extent of its size class.
 Distinct IDs receive disjoint extents outside the fixed frame regions.
 All slices assigned the same ID use the same offset. Legal placement
 ensures that their access widths equal the slot size. The target identifies
-stack accesses with equal offsets and widths as the same storage, so
+stack accesses with equal areas, offsets and widths as the same storage, so
 [`sameSlot`](../proofs/jit/CloverJIT/Allocation/FrameLayout.lean) follows
 even across register classes. **Every spill and reload accesses the whole
 cell.** Frame layout may reserve additional space for alignment or offset
@@ -3083,8 +3094,8 @@ use the signed 32-bit [byte offset](../src/jit/physical_location.h) directly.
 The allocation type determines the access width. AArch64 currently uses
 eight-byte values. For a four-byte spill, the generic C++ layout reserves
 eight bytes of frame space and accesses the first four. The other four bytes are padding.
-The offset must fit the frame representation. The slot ID and stack kind
-play no part in physical storage identity.
+The offset must fit the frame representation. Storage identity uses the
+area, offset and width. The logical slot ID drops out after projection.
 
 **Every stack location, including a fixed location, denotes a whole cell.
 Distinct cells have disjoint physical extents.** A slice can occupy a

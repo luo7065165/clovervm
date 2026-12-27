@@ -77,8 +77,7 @@ private def action {bs : Array (Bundle target)} (r : StepRecord bs) : Json :=
 def decodeActions (p : Problem) (bs : Array (Bundle target)) (actions : Array Json) :
     Except String (Array (StepRecord bs)) := do
   -- Reserve room in the C++ signed frame for one aligned spill per action.
-  let boundary := p.config.fixedCells.foldl (fun b c => min b c.byteOffset) (0 : Int)
-  unless boundary - 32 * (actions.size : Int) ≥ -(2^31 : Int) do
+  unless (0 : Int) - 32 * (actions.size : Int) ≥ -(2^31 : Int) do
     throw "insufficient spill space for fixture actions"
   let mut records := #[]
   for j in actions do
@@ -110,12 +109,11 @@ private def publishChecked (p : Problem) {bs : Array (Bundle target)}
       (frameLayoutLaws valid.2.1 supported) p.wellFormed packed valid done⟩
 
 /-- Only used spills need a representable signed byte displacement.
-    The fixture layout places them at or above zero. -/
+    Logical spills grow down from zero. -/
 private def reportPublication (p : Problem) {bs : Array (Bundle target)}
     (s : Assignment bs) (pub : Publication target)
     (agrees : pub.AgreesWithScan (machine p.config) p.scan) (result : Json) : Json :=
-  let base := spillBase p.config
-  if s.usedSlots.any (fun id => spillOffset base id ≥ 2^31) then
+  if s.usedSlots.any (fun id => spillOffset id < -(2^31 : Int)) then
     result.setObjVal! "publication_error" (.str "frame_offset_overflow")
   else result.setObjVal! "publication" (publication p pub agrees)
 

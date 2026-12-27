@@ -1,44 +1,168 @@
-#include "jit/side_exit_lowering.h"
+#include "jit/machine_ssa_lowering.h"
 
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/machine_ssa_lowering_internal.h"
+#include "jit_managed_call_test_support.h"
 #include "object_model/validity_cell.h"
+#include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
-#include <utility>
+#include <cstddef>
+#include <span>
 
 namespace cl::jit
 {
-    TEST(JitSideExitLowering, SinksUninitializedWithoutBindingAnInput)
+    namespace
+    {
+        template <typename Owner> void check_side_exit_accessors(Owner owner)
+        {
+            const Instruction instruction = owner;
+            ASSERT_TRUE(instruction.has_side_exit());
+            EXPECT_EQ(owner.side_exit_region(), instruction.side_exit_region());
+            const auto expected = owner.side_exit_arguments();
+            const auto actual = instruction.side_exit_arguments();
+            ASSERT_EQ(expected.size(), actual.size());
+            for(size_t i = 0; i < expected.size(); ++i)
+                EXPECT_EQ(expected[i].instruction_id(),
+                          actual[i].instruction_id());
+        }
+    }  // namespace
+
+    TEST(JitSideExitLowering, RecognizesSideExitWithNoRecoveryArguments)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::machine_ssa(session);
+        auto value = builder.make_instruction<ParameterInstruction>();
+        const Instruction guard =
+            builder.make_instruction<InlineTagGuardWithSideExitInstruction>(
+                TaggedValueRef(value), std::span<const ProgramValueRef>{},
+                TaggedValueClass::smi(), SideExitRegionId(17));
+        EXPECT_FALSE(value.has_side_exit());
+        ASSERT_TRUE(guard.has_side_exit());
+        EXPECT_EQ(SideExitRegionId(17), guard.side_exit_region());
+        EXPECT_TRUE(guard.side_exit_arguments().empty());
+    }
+
+    TEST(JitMachineSSALowering, NativeCallGetsItsOwnMapAndRewritesResultUses)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
-        auto empty =
-            builder.emplace_instruction<UninitializedInstruction>(entry);
-        std::array captured = {ProgramValueRef(empty)};
-        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
-            entry, captured, BytecodePCOffset{17});
-        builder.emplace_instruction<ResumeInInterpreterInstruction>(
-            entry, SnapshotRef(snapshot));
+        auto a = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto b = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollInstruction>(entry);
+        const auto target = erase_trusted_handler_target(
+            +[](ThreadState *, Value first, Value) { return first; });
+        std::array args{TaggedValueRef(b), TaggedValueRef(a)};
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
+            entry, args, target);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        EXPECT_TRUE(call.may_enter_safepoint());
+        EXPECT_FALSE(call.has_reference_map());
+        EXPECT_EQ(EffectProfile::MachineState,
+                  NativeCallInstruction::MustEffects);
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(3u, entry->instructions().size());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        EXPECT_EQ(ReferenceMapId(0),
+                  entry->instruction_at(0).reference_map_id());
+        ASSERT_EQ(InstructionKind::NativeCallWithRefMap,
+                  entry->instruction_at(1).kind());
+        auto lowered =
+            entry->instruction_at(1).as<NativeCallWithRefMapInstruction>();
+        EXPECT_EQ(ReferenceMapId(1), lowered.reference_map_id());
+        EXPECT_TRUE(graph->reference_map(lowered.reference_map_id()).empty());
+        EXPECT_EQ(NativeCallInstruction::MustEffects,
+                  NativeCallWithRefMapInstruction::MustEffects);
+        EXPECT_EQ(NativeCallInstruction::MayEffects,
+                  NativeCallWithRefMapInstruction::MayEffects);
+        EXPECT_EQ(target, lowered.target());
+        ASSERT_EQ(2u, lowered.arguments().size());
+        EXPECT_EQ(b.id(), lowered.arguments()[0].instruction_id());
+        EXPECT_EQ(a.id(), lowered.arguments()[1].instruction_id());
+        auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
+        EXPECT_EQ(lowered.id(), ret.return_value().instruction_id());
+    }
+
+    TEST(JitMachineSSALowering, ManagedCallsGetDistinctMapsAndRewriteUses)
+    {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto closure = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto plain = builder.emplace_instruction<ManagedCallInstruction>(
+            entry, std::span<const TaggedValueRef>{}, target.get(),
+            BytecodePCOffset{17});
+        std::array args{TaggedValueRef(value), TaggedValueRef(plain)};
+        auto call = builder.emplace_instruction<ManagedClosureCallInstruction>(
+            entry, TaggedValueRef(closure), args, target.get(),
+            BytecodePCOffset{37});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(3u, entry->instructions().size());
+        ASSERT_EQ(2u, graph->reference_map_count());
+        for(uint32_t i = 0; i < 2; ++i)
+        {
+            Instruction mapped = entry->instruction_at(i);
+            ASSERT_TRUE(mapped.has_reference_map());
+            EXPECT_EQ(ReferenceMapId(i), mapped.reference_map_id());
+            EXPECT_TRUE(
+                graph->reference_map(mapped.reference_map_id()).empty());
+            EXPECT_TRUE(mapped.may_enter_safepoint());
+        }
+        auto first =
+            entry->instruction_at(0).as<ManagedCallWithRefMapInstruction>();
+        EXPECT_TRUE(first.arguments().empty());
+        EXPECT_EQ(target.get(), first.compiled_target());
+        EXPECT_EQ(17u, first.interpreter_return_pc_offset());
+        auto second = entry->instruction_at(1)
+                          .as<ManagedClosureCallWithRefMapInstruction>();
+        EXPECT_EQ(target.get(), second.compiled_target());
+        EXPECT_EQ(37u, second.interpreter_return_pc_offset());
+        EXPECT_EQ(closure.id(), second.closure().instruction_id());
+        ASSERT_EQ(2u, second.arguments().size());
+        EXPECT_EQ(value.id(), second.arguments()[0].instruction_id());
+        EXPECT_EQ(first.id(), second.arguments()[1].instruction_id());
+        auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
+        EXPECT_EQ(second.id(), ret.return_value().instruction_id());
+    }
+
+    TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        ParameterInstruction parameter =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        BareReturnInstruction result =
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(parameter));
         ControlFlowGraph *graph = builder.finalize();
-        auto sunk = select_side_exit_sunk_instructions(*graph);
-        ASSERT_TRUE(sunk.contains(empty.id()));
-        ASSERT_TRUE(lower_side_exits(session, *graph, sunk));
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(1u, entry->instructions().size());
-        auto owner = entry->instruction_at(0)
-                         .as<ResumeInInterpreterWithSideExitInstruction>();
-        EXPECT_EQ(0u, owner.side_exit_arguments().size());
+        EXPECT_EQ(result.id(), entry->instruction_at(0).id());
     }
 
     TEST(JitSideExitLowering,
          ClonesSunkInstructionsInProgramOrderAndBindsTheirInputs)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction first =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -61,20 +185,14 @@ namespace cl::jit
                 entry, SnapshotRef(snapshot));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        ASSERT_EQ(3u, sunk.size());
-        EXPECT_TRUE(sunk.contains(snapshot.id()));
-        EXPECT_TRUE(sunk.contains(first_box.id()));
-        EXPECT_TRUE(sunk.contains(second_box.id()));
-
-        auto lowered = lower_side_exits(session, *graph, sunk);
+        auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        EXPECT_TRUE(std::move(lowered).value());
         EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(1u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
                          .as<ResumeInInterpreterWithSideExitInstruction>();
+        check_side_exit_accessors(owner);
         EXPECT_TRUE(old_owner.is_poisoned());
         EXPECT_TRUE(first_box.is_poisoned());
         EXPECT_TRUE(second_box.is_poisoned());
@@ -103,7 +221,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ParameterInstruction parameter =
                     builder.emplace_parameter<ParameterInstruction>(entry);
@@ -119,10 +237,8 @@ namespace cl::jit
                     entry, SnapshotRef(snapshot));
                 ControlFlowGraph *graph = builder.finalize();
 
-                SunkInstructionIds sunk =
-                    select_side_exit_sunk_instructions(*graph);
-                sunk.insert(move.id());
-                (void)lower_side_exits(session, *graph, sunk);
+                (void)detail::plan_side_exit_lowering(
+                    *graph, {snapshot.id(), move.id()});
             }()),
             "not eligible for side-exit sinking");
     }
@@ -130,7 +246,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, DoesNotSelectBoxF64WithAnExecutableUse)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction parameter =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -146,17 +262,15 @@ namespace cl::jit
             entry, SnapshotRef(snapshot));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-
-        ASSERT_EQ(1u, sunk.size());
-        EXPECT_TRUE(sunk.contains(snapshot.id()));
-        EXPECT_FALSE(sunk.contains(box.id()));
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        EXPECT_TRUE(snapshot.is_poisoned());
+        EXPECT_EQ(box.id(), entry->instruction_at(0).id());
     }
 
     TEST(JitSideExitLowering, DoesNotSelectUnusedBoxF64)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterF64Instruction floating =
             builder.emplace_parameter<ParameterF64Instruction>(entry);
@@ -172,17 +286,15 @@ namespace cl::jit
             entry, SnapshotRef(snapshot));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-
-        ASSERT_EQ(1u, sunk.size());
-        EXPECT_TRUE(sunk.contains(snapshot.id()));
-        EXPECT_FALSE(sunk.contains(box.id()));
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        EXPECT_TRUE(snapshot.is_poisoned());
+        EXPECT_EQ(box.id(), entry->instruction_at(0).id());
     }
 
     TEST(JitSideExitLowering, DoesNotSelectBoxF64UsedByABlockEdge)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *exit = builder.emplace_block();
         ParameterF64Instruction floating =
@@ -208,11 +320,9 @@ namespace cl::jit
             exit, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-
-        ASSERT_EQ(1u, sunk.size());
-        EXPECT_TRUE(sunk.contains(snapshot.id()));
-        EXPECT_FALSE(sunk.contains(box.id()));
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        EXPECT_TRUE(snapshot.is_poisoned());
+        EXPECT_EQ(box.id(), entry->instruction_at(0).id());
     }
 
     TEST(JitSideExitLowering, RejectsASelectedSnapshotWithAnExecutableUse)
@@ -220,7 +330,7 @@ namespace cl::jit
         EXPECT_DEATH(
             ([] {
                 CompilationSession session{test::compiler_thread()};
-                GraphBuilder builder(session, IRLevel::Core);
+                auto builder = GraphBuilder::core(session);
                 Block *entry = builder.emplace_block();
                 ParameterInstruction parameter =
                     builder.emplace_parameter<ParameterInstruction>(entry);
@@ -235,9 +345,7 @@ namespace cl::jit
                     entry, TaggedValueRef(parameter));
                 ControlFlowGraph *graph = builder.finalize();
 
-                SunkInstructionIds sunk;
-                sunk.insert(snapshot.id());
-                (void)lower_side_exits(session, *graph, sunk);
+                (void)detail::plan_side_exit_lowering(*graph, {snapshot.id()});
             }()),
             "not retained by a side exit");
     }
@@ -245,7 +353,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, ReplacesInlineTagGuardAndRewritesItsResultUses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -262,15 +370,14 @@ namespace cl::jit
                 entry, TaggedValueRef(guard));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        auto lowered = lower_side_exits(session, *graph, sunk);
+        auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        EXPECT_TRUE(std::move(lowered).value());
         EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(2u, entry->instructions().size());
         auto owner = entry->instruction_at(0)
                          .as<InlineTagGuardWithSideExitInstruction>();
+        check_side_exit_accessors(owner);
         EXPECT_TRUE(guard.is_poisoned());
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_EQ(parameter.id(), owner.value().instruction_id());
@@ -302,7 +409,7 @@ namespace cl::jit
             ValidityCellDependencyMutability::Mutable);
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -326,11 +433,9 @@ namespace cl::jit
                 entry, TaggedValueRef(validity_guard));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        auto lowered = lower_side_exits(session, *graph, sunk);
+        auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        EXPECT_TRUE(std::move(lowered).value());
         ASSERT_EQ(4u, entry->instructions().size());
         ShapeGuardWithSideExitInstruction lowered_pointer_and_shape =
             entry->instruction_at(0).as<ShapeGuardWithSideExitInstruction>();
@@ -339,6 +444,9 @@ namespace cl::jit
         ValidityCellGuardWithSideExitInstruction lowered_validity =
             entry->instruction_at(2)
                 .as<ValidityCellGuardWithSideExitInstruction>();
+        check_side_exit_accessors(lowered_pointer_and_shape);
+        check_side_exit_accessors(lowered_shape_only);
+        check_side_exit_accessors(lowered_validity);
         EXPECT_EQ(shape, lowered_pointer_and_shape.expected_shape());
         EXPECT_EQ(
             ShapeGuardWithSideExitSubkind::PointerAndShapeGuardWithSideExit,
@@ -367,7 +475,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, ReplacesAddSMIAndRewritesItsResultUses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -385,15 +493,14 @@ namespace cl::jit
                 entry, TaggedValueRef(add));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        auto lowered = lower_side_exits(session, *graph, sunk);
+        auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        EXPECT_TRUE(std::move(lowered).value());
         EXPECT_EQ(IRLevel::MachineSSA, graph->ir_level());
         ASSERT_EQ(2u, entry->instructions().size());
         auto owner =
             entry->instruction_at(0).as<AddSMIWithSideExitInstruction>();
+        check_side_exit_accessors(owner);
         EXPECT_TRUE(add.is_poisoned());
         EXPECT_TRUE(snapshot.is_poisoned());
         EXPECT_EQ(lhs.id(), owner.lhs().instruction_id());
@@ -418,7 +525,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, PreservesBinaryArithmeticSubkinds)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -450,11 +557,9 @@ namespace cl::jit
             entry, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        auto lowered = lower_side_exits(session, *graph, sunk);
+        auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        EXPECT_TRUE(std::move(lowered).value());
         ASSERT_EQ(4u, entry->instructions().size());
         for(size_t index = 0; index < machine_ssa_subkinds.size(); ++index)
         {
@@ -468,7 +573,7 @@ namespace cl::jit
     TEST(JitSideExitLowering, RegionResumeCapturesReplacementAddSMIResult)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ParameterInstruction lhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -489,11 +594,9 @@ namespace cl::jit
             entry, SnapshotRef(resume_snapshot));
         ControlFlowGraph *graph = builder.finalize();
 
-        SunkInstructionIds sunk = select_side_exit_sunk_instructions(*graph);
-        auto lowered = lower_side_exits(session, *graph, sunk);
+        auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        EXPECT_TRUE(std::move(lowered).value());
         ASSERT_EQ(2u, entry->instructions().size());
         auto lowered_add =
             entry->instruction_at(0).as<AddSMIWithSideExitInstruction>();
@@ -515,4 +618,23 @@ namespace cl::jit
                   exit.captured_values()[0].instruction_id());
     }
 
+    TEST(JitSideExitLowering, SinksUninitializedWithoutBindingAnInput)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto empty =
+            builder.emplace_instruction<UninitializedInstruction>(entry);
+        std::array captured = {ProgramValueRef(empty)};
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, captured, BytecodePCOffset{17});
+        builder.emplace_instruction<ResumeInInterpreterInstruction>(
+            entry, SnapshotRef(snapshot));
+        ControlFlowGraph *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(1u, entry->instructions().size());
+        auto owner = entry->instruction_at(0)
+                         .as<ResumeInInterpreterWithSideExitInstruction>();
+        EXPECT_EQ(0u, owner.side_exit_arguments().size());
+    }
 }  // namespace cl::jit

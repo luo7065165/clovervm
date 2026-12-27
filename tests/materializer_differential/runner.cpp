@@ -48,7 +48,7 @@ namespace cl::jit::differential
     FixtureInput build_input(CompilationSession &session,
                              const Fixture &fixture)
     {
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         FixtureInput input{};
         absl::flat_hash_map<uint64_t, Block *> targets;
         for(const auto &source: fixture.blocks)
@@ -117,7 +117,7 @@ namespace cl::jit::differential
         CompilationSession session(thread);
         auto input = build_input(session, fixture);
         auto output = materialize_cfg(session, *input.graph, input.schedule,
-                                      fixture.scratch);
+                                      fixture.scratch, {});
         return serialize_result(fixture, input, output);
     }
 }  // namespace cl::jit::differential

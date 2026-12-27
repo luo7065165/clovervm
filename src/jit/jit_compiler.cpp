@@ -30,7 +30,7 @@ namespace cl::jit
         }
 
         CompilationSession session(thread);
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         CoreBytecodeTranslator translator(*thread.get_machine(), code_object,
                                           builder);
         ControlFlowGraph *graph = translator.translate();

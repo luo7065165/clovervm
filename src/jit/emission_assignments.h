@@ -55,6 +55,8 @@ namespace cl::jit
         ControlFlowGraph *graph;
         EffectiveAssignments assignments;
         uint32_t managed_frame_spill_extent;
+        // Filled by the backend after allocation. Excludes alignment padding.
+        uint32_t outgoing_argument_slots = 0;
     };
 }  // namespace cl::jit
 

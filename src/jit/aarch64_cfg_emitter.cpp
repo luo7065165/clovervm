@@ -686,7 +686,7 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(TrustedHandlerCall,
+                CL_JIT_MACHINE_INSTRUCTION_CASE(NoSafepointCall,
                                                 call_instruction)
                 {
                     assert(gpr(assignments.result(call_instruction.id()))
@@ -703,7 +703,7 @@ namespace cl::jit
                     }
                     assembler.mov(XRegister(0), AArch64ThreadStateRegister);
                     assembler.bl(
-                        trusted_handler_address(call_instruction.handler()));
+                        trusted_handler_address(call_instruction.target()));
                     break;
                 }
 
@@ -1120,6 +1120,11 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
+                if(instruction.has_reference_map())
+                {
+                    return Result<PublishedCode, JitCodeError>::error(
+                        JitCodeError::UnsupportedInstruction);
+                }
                 if(!stack_access_fits(instruction, assignments))
                 {
                     return Result<PublishedCode, JitCodeError>::error(

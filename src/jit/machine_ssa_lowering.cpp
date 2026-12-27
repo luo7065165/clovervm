@@ -1,9 +1,10 @@
-#include "jit/side_exit_lowering.h"
+#include "jit/machine_ssa_lowering.h"
 
 #include "jit/compilation_session.h"
 #include "jit/control_flow_graph.h"
 #include "jit/graph_rewriter.h"
 #include "jit/instruction_reconstruction.h"
+#include "jit/machine_ssa_lowering_internal.h"
 #include "jit/use_lists.h"
 #include "runtime/fatal.h"
 
@@ -22,18 +23,13 @@ namespace cl::jit
 {
     namespace
     {
+        using detail::PlannedSideExit;
+        using detail::SunkInstructionIds;
+
         struct InstructionProgramPosition
         {
             const Block *block;
             uint32_t ordinal;
-        };
-
-        struct PlannedSideExit
-        {
-            InstructionId owner;
-            InstructionId snapshot;
-            std::vector<InstructionId> retained;
-            std::vector<ProgramValueRef> arguments;
         };
 
         struct BuiltSideExitRegion
@@ -196,133 +192,147 @@ namespace cl::jit
                                    std::move(arguments)};
         }
 
-        std::vector<PlannedSideExit>
-        plan_side_exit_lowering(const ControlFlowGraph &graph,
-                                const SunkInstructionIds &sunk_instructions)
+    }  // namespace
+
+    std::vector<detail::PlannedSideExit>
+    detail::plan_side_exit_lowering(const ControlFlowGraph &graph,
+                                    const SunkInstructionIds &sunk_instructions)
+    {
+        if(graph.ir_level() != IRLevel::Core)
         {
-            if(graph.ir_level() != IRLevel::Core)
-            {
-                fatal("side-exit lowering requires a Core IR graph");
-            }
-
-            for(InstructionId id: sunk_instructions)
-            {
-                if(!is_side_exit_sinkable(graph.storage()->instruction(id)))
-                {
-                    fatal("JIT instruction kind is not eligible for side-exit "
-                          "sinking");
-                }
-            }
-
-            InstructionPositions positions;
-            std::vector<PlannedSideExit> plans;
-            uint32_t ordinal = 0;
-            for(const Block *block: graph.blocks())
-            {
-                for(Instruction instruction: block->instructions())
-                {
-                    if(sunk_instructions.contains(instruction.id()))
-                    {
-                        positions.emplace(
-                            instruction.id(),
-                            InstructionProgramPosition{block, ordinal});
-                    }
-                    if(instruction_family_kind(instruction.kind()) ==
-                       InstructionFamilyKind::BinaryArithmeticSMIWithSnapshot)
-                    {
-                        plans.push_back(plan_side_exit(
-                            graph, *block, instruction,
-                            instruction
-                                .as<BinaryArithmeticSMIWithSnapshotInstruction>()
-                                .snapshot(),
-                            sunk_instructions, positions, ordinal));
-                    }
-                    if(instruction_family_kind(instruction.kind()) ==
-                       InstructionFamilyKind::ShapeGuard)
-                    {
-                        plans.push_back(plan_side_exit(
-                            graph, *block, instruction,
-                            instruction.as<ShapeGuardInstruction>().snapshot(),
-                            sunk_instructions, positions, ordinal));
-                    }
-                    switch(instruction.kind())
-                    {
-                        case InstructionKind::ValidityCellGuard:
-                            plans.push_back(plan_side_exit(
-                                graph, *block, instruction,
-                                instruction.as<ValidityCellGuardInstruction>()
-                                    .snapshot(),
-                                sunk_instructions, positions, ordinal));
-                            break;
-                        case InstructionKind::InlineTagGuard:
-                            plans.push_back(plan_side_exit(
-                                graph, *block, instruction,
-                                instruction.as<InlineTagGuardInstruction>()
-                                    .snapshot(),
-                                sunk_instructions, positions, ordinal));
-                            break;
-                        case InstructionKind::ResumeInInterpreter:
-                            plans.push_back(plan_side_exit(
-                                graph, *block, instruction,
-                                instruction.as<ResumeInInterpreterInstruction>()
-                                    .snapshot(),
-                                sunk_instructions, positions, ordinal));
-                            break;
-                        default:
-                            break;
-                    }
-                    ++ordinal;
-                }
-            }
-
-            absl::flat_hash_set<InstructionId> retained;
-            absl::flat_hash_map<InstructionId,
-                                absl::flat_hash_set<InstructionId>>
-                owners_for_snapshot;
-            for(const PlannedSideExit &plan: plans)
-            {
-                for(InstructionId id: plan.retained)
-                {
-                    retained.insert(id);
-                }
-                owners_for_snapshot[plan.snapshot].insert(plan.owner);
-            }
-            if(retained != sunk_instructions)
-            {
-                fatal("a sunk JIT instruction is not retained by a side exit");
-            }
-
-            GraphQueries queries = graph.prepare_queries(GraphQuery::Uses);
-            for(InstructionId id: retained)
-            {
-                Instruction instruction = graph.storage()->instruction(id);
-                const Uses &uses = queries.uses_of(instruction);
-                if(uses.n_block_argument_uses() != 0)
-                {
-                    fatal("a sunk JIT instruction is used by a block edge");
-                }
-                for(const InstructionUse &use: uses.instruction_uses())
-                {
-                    if(retained.contains(use.instruction))
-                    {
-                        continue;
-                    }
-                    auto owners = owners_for_snapshot.find(id);
-                    if(owners == owners_for_snapshot.end() ||
-                       !owners->second.contains(use.instruction))
-                    {
-                        fatal("a sunk JIT instruction has an executable use");
-                    }
-                }
-            }
-            return plans;
+            fatal("side-exit lowering requires a Core IR graph");
         }
 
-        class SideExitLoweringRewrite
+        for(InstructionId id: sunk_instructions)
+        {
+            if(!is_side_exit_sinkable(graph.storage()->instruction(id)))
+            {
+                fatal("JIT instruction kind is not eligible for side-exit "
+                      "sinking");
+            }
+        }
+
+        InstructionPositions positions;
+        std::vector<PlannedSideExit> plans;
+        uint32_t ordinal = 0;
+        for(const Block *block: graph.blocks())
+        {
+            for(Instruction instruction: block->instructions())
+            {
+                if(sunk_instructions.contains(instruction.id()))
+                {
+                    positions.emplace(
+                        instruction.id(),
+                        InstructionProgramPosition{block, ordinal});
+                }
+                if(instruction_family_kind(instruction.kind()) ==
+                   InstructionFamilyKind::BinaryArithmeticSMIWithSnapshot)
+                {
+                    plans.push_back(plan_side_exit(
+                        graph, *block, instruction,
+                        instruction
+                            .as<BinaryArithmeticSMIWithSnapshotInstruction>()
+                            .snapshot(),
+                        sunk_instructions, positions, ordinal));
+                }
+                if(instruction_family_kind(instruction.kind()) ==
+                   InstructionFamilyKind::ShapeGuard)
+                {
+                    plans.push_back(plan_side_exit(
+                        graph, *block, instruction,
+                        instruction.as<ShapeGuardInstruction>().snapshot(),
+                        sunk_instructions, positions, ordinal));
+                }
+                switch(instruction.kind())
+                {
+                    case InstructionKind::ValidityCellGuard:
+                        plans.push_back(plan_side_exit(
+                            graph, *block, instruction,
+                            instruction.as<ValidityCellGuardInstruction>()
+                                .snapshot(),
+                            sunk_instructions, positions, ordinal));
+                        break;
+                    case InstructionKind::InlineTagGuard:
+                        plans.push_back(plan_side_exit(
+                            graph, *block, instruction,
+                            instruction.as<InlineTagGuardInstruction>()
+                                .snapshot(),
+                            sunk_instructions, positions, ordinal));
+                        break;
+                    case InstructionKind::ResumeInInterpreter:
+                        plans.push_back(plan_side_exit(
+                            graph, *block, instruction,
+                            instruction.as<ResumeInInterpreterInstruction>()
+                                .snapshot(),
+                            sunk_instructions, positions, ordinal));
+                        break;
+                    default:
+                        break;
+                }
+                ++ordinal;
+            }
+        }
+
+        absl::flat_hash_set<InstructionId> retained;
+        absl::flat_hash_map<InstructionId, absl::flat_hash_set<InstructionId>>
+            owners_for_snapshot;
+        for(const PlannedSideExit &plan: plans)
+        {
+            for(InstructionId id: plan.retained)
+            {
+                retained.insert(id);
+            }
+            owners_for_snapshot[plan.snapshot].insert(plan.owner);
+        }
+        if(retained != sunk_instructions)
+        {
+            fatal("a sunk JIT instruction is not retained by a side exit");
+        }
+
+        GraphQueries queries = graph.prepare_queries(GraphQuery::Uses);
+        for(InstructionId id: retained)
+        {
+            Instruction instruction = graph.storage()->instruction(id);
+            const Uses &uses = queries.uses_of(instruction);
+            if(uses.n_block_argument_uses() != 0)
+            {
+                fatal("a sunk JIT instruction is used by a block edge");
+            }
+            for(const InstructionUse &use: uses.instruction_uses())
+            {
+                if(retained.contains(use.instruction))
+                {
+                    continue;
+                }
+                auto owners = owners_for_snapshot.find(id);
+                if(owners == owners_for_snapshot.end() ||
+                   !owners->second.contains(use.instruction))
+                {
+                    fatal("a sunk JIT instruction has an executable use");
+                }
+            }
+        }
+        return plans;
+    }
+
+    namespace
+    {
+        std::vector<TaggedValueRef> copy_call_arguments(
+            RepresentedValueRefRange<ValueRepresentation::TaggedValue> inputs)
+        {
+            std::vector<TaggedValueRef> arguments;
+            arguments.reserve(inputs.size());
+            for(size_t i = 0; i < inputs.size(); ++i)
+                arguments.push_back(inputs[i]);
+            return arguments;
+        }
+
+        class MachineSSALoweringRewrite
         {
         public:
-            SideExitLoweringRewrite(std::span<const PlannedSideExit> plans,
-                                    const SunkInstructionIds &sunk_instructions)
+            MachineSSALoweringRewrite(
+                std::span<const PlannedSideExit> plans,
+                const SunkInstructionIds &sunk_instructions)
                 : plans_(plans), sunk_instructions_(&sunk_instructions)
             {
                 for(size_t index = 0; index < plans_.size(); ++index)
@@ -339,6 +349,49 @@ namespace cl::jit
                 if(sunk_instructions_->contains(instruction.id()))
                 {
                     return RewriteResult::erase();
+                }
+
+                if(instruction.kind() == InstructionKind::Poll)
+                {
+                    return RewriteResult::replace(
+                        context.make_instruction<PollWithRefMapInstruction>(
+                            context.emplace_reference_map()));
+                }
+
+                if(instruction.kind() == InstructionKind::NativeCall)
+                {
+                    auto call = instruction.as<NativeCallInstruction>();
+                    return RewriteResult::replace(
+                        context
+                            .make_instruction<NativeCallWithRefMapInstruction>(
+                                copy_call_arguments(call.arguments()),
+                                call.target(),
+                                context.emplace_reference_map()));
+                }
+
+                if(instruction.kind() == InstructionKind::ManagedCall)
+                {
+                    auto call = instruction.as<ManagedCallInstruction>();
+                    return RewriteResult::replace(
+                        context
+                            .make_instruction<ManagedCallWithRefMapInstruction>(
+                                copy_call_arguments(call.arguments()),
+                                call.compiled_target(),
+                                call.interpreter_return_pc_offset(),
+                                context.emplace_reference_map()));
+                }
+
+                if(instruction.kind() == InstructionKind::ManagedClosureCall)
+                {
+                    auto call = instruction.as<ManagedClosureCallInstruction>();
+                    return RewriteResult::replace(
+                        context.make_instruction<
+                            ManagedClosureCallWithRefMapInstruction>(
+                            call.closure(),
+                            copy_call_arguments(call.arguments()),
+                            call.compiled_target(),
+                            call.interpreter_return_pc_offset(),
+                            context.emplace_reference_map()));
                 }
 
                 auto found = plan_by_owner_.find(instruction.id());
@@ -631,69 +684,70 @@ namespace cl::jit
                     return std::nullopt;
             }
         }
+
+        SunkInstructionIds
+        select_side_exit_sunk_instructions(const ControlFlowGraph &graph)
+        {
+            SunkInstructionIds result;
+            for(const Block *block: graph.blocks())
+            {
+                for(Instruction instruction: block->instructions())
+                {
+                    std::optional<SnapshotRef> snapshot =
+                        side_exit_snapshot_for(instruction);
+                    if(snapshot)
+                    {
+                        result.insert(snapshot->instruction_id());
+                    }
+                }
+            }
+
+            GraphQueries queries = graph.prepare_queries(GraphQuery::Uses);
+            for(const Block *block: graph.blocks())
+            {
+                for(size_t index = block->instructions().size(); index != 0;
+                    --index)
+                {
+                    Instruction instruction = block->instruction_at(index - 1);
+                    if(instruction.kind() == InstructionKind::Snapshot ||
+                       !is_side_exit_sinkable(instruction))
+                    {
+                        continue;
+                    }
+
+                    const Uses &uses = queries.uses_of(instruction);
+                    if(uses.n_uses() == 0 || uses.n_block_argument_uses() != 0)
+                    {
+                        continue;
+                    }
+                    bool all_uses_sunk = std::ranges::all_of(
+                        uses.instruction_uses(),
+                        [&](const InstructionUse &use) {
+                            return result.contains(use.instruction);
+                        });
+                    if(all_uses_sunk)
+                    {
+                        result.insert(instruction.id());
+                    }
+                }
+            }
+            return result;
+        }
+
     }  // namespace
 
-    SunkInstructionIds
-    select_side_exit_sunk_instructions(const ControlFlowGraph &graph)
+    Result<void, JitCompilationError>
+    lower_to_machine_ssa(CompilationSession &session, ControlFlowGraph &graph)
     {
-        SunkInstructionIds result;
-        for(const Block *block: graph.blocks())
-        {
-            for(Instruction instruction: block->instructions())
-            {
-                std::optional<SnapshotRef> snapshot =
-                    side_exit_snapshot_for(instruction);
-                if(snapshot)
-                {
-                    result.insert(snapshot->instruction_id());
-                }
-            }
-        }
-
-        GraphQueries queries = graph.prepare_queries(GraphQuery::Uses);
-        for(const Block *block: graph.blocks())
-        {
-            for(size_t index = block->instructions().size(); index != 0;
-                --index)
-            {
-                Instruction instruction = block->instruction_at(index - 1);
-                if(instruction.kind() == InstructionKind::Snapshot ||
-                   !is_side_exit_sinkable(instruction))
-                {
-                    continue;
-                }
-
-                const Uses &uses = queries.uses_of(instruction);
-                if(uses.n_uses() == 0 || uses.n_block_argument_uses() != 0)
-                {
-                    continue;
-                }
-                bool all_uses_sunk = std::ranges::all_of(
-                    uses.instruction_uses(), [&](const InstructionUse &use) {
-                        return result.contains(use.instruction);
-                    });
-                if(all_uses_sunk)
-                {
-                    result.insert(instruction.id());
-                }
-            }
-        }
-        return result;
-    }
-
-    Result<bool, JitCompilationError>
-    lower_side_exits(CompilationSession &session, ControlFlowGraph &graph,
-                     const SunkInstructionIds &sunk_instructions)
-    {
-        std::vector<PlannedSideExit> plans =
-            plan_side_exit_lowering(graph, sunk_instructions);
-        SideExitLoweringRewrite rewrite(plans, sunk_instructions);
+        const SunkInstructionIds sunk_instructions =
+            select_side_exit_sunk_instructions(graph);
+        const std::vector<PlannedSideExit> plans =
+            detail::plan_side_exit_lowering(graph, sunk_instructions);
+        MachineSSALoweringRewrite rewrite(plans, sunk_instructions);
         GraphRewriter rewriter(session, graph);
         rewriter.set_target_ir_level(IRLevel::MachineSSA);
-        RewriteSummary summary =
-            rewriter.rewrite_instructions(InstructionTraversal(), rewrite);
-        return Result<bool, JitCompilationError>::ok(
-            summary.instructions_changed || summary.ir_level_changed);
+        rewriter.rewrite_instructions(InstructionTraversal(), rewrite);
+        return Result<void, JitCompilationError>::ok();
     }
 
 }  // namespace cl::jit

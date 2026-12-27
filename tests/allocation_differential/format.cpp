@@ -72,7 +72,7 @@ namespace cl::jit::regalloc::differential
 
         StackExtent fixed_cell(const Json &j)
         {
-            fields(j, {"byte_offset", "size"});
+            fields(j, {"kind", "byte_offset", "size"});
             const Json &offset = j.at("byte_offset");
             if(!offset.is_number_integer() ||
                (offset.is_number_unsigned()
@@ -82,7 +82,11 @@ namespace cl::jit::regalloc::differential
             const uint64_t size = natural(j.at("size"));
             if(size != 4 && size != 8 && size != 16)
                 throw FormatError("invalid fixed cell size");
-            return {offset.get<int32_t>(), static_cast<uint8_t>(size)};
+            for(const auto &[area, name]: fixed_areas)
+                if(j.at("kind") == name)
+                    return {{area, offset.get<int32_t>()},
+                            static_cast<uint8_t>(size)};
+            throw FormatError("invalid fixed stack area");
         }
 
         std::vector<Frequency> frequencies(const Json &j)
@@ -349,17 +353,10 @@ namespace cl::jit::regalloc::differential
                             {},
                             {}};
             for(const Json &cell: array(target.at("fixed_cells")))
-            {
-                const StackExtent extent = fixed_cell(cell);
-                problem.fixed_cells.push_back(extent);
-                problem.spill_boundary =
-                    std::min(problem.spill_boundary,
-                             static_cast<int32_t>(extent.byte_offset));
-            }
-            // Each action can reserve at most 16 bytes plus 15 bytes of
-            // padding.
-            const int64_t available = int64_t{problem.spill_boundary} -
-                                      std::numeric_limits<int32_t>::min();
+                problem.fixed_cells.push_back(fixed_cell(cell));
+            // The allocator owns the entire negative spill range.
+            const int64_t available =
+                -int64_t{std::numeric_limits<int32_t>::min()};
             if(array(actions).size() > static_cast<uint64_t>(available) / 32)
                 throw FormatError(
                     "insufficient spill space for fixture actions");

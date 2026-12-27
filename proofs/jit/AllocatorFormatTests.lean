@@ -136,8 +136,9 @@ def main : IO Unit := do
   reject r#""allocatable": [0, 1]"# r#""allocatable": [0, 17]"# "invalid register"
   reject r#""allocatable": [0, 1]"# r#""allocatable": [64]"# "out of range"
   reject r#""saved": 16"# r#""saved": 17"# "scratch"
+  reject "incoming_parameter" "spill_slot" "fixed cell cannot be a spill slot"
   -- Unused fixture cells impose no constraints on the scan.
-  let twoCells := input.replace r#""size": 8"# r#""size": 8}, {"byte_offset": -4, "size": 8"#
+  let twoCells := input.replace r#""size": 8"# r#""size": 8}, {"kind": "incoming_parameter", "byte_offset": -4, "size": 8"#
   let _ ← parse twoCells
   reject "x0" "xstack1" "overlapping" twoCells
   let _ ← parse (twoCells.replace "x0" "xstack0")

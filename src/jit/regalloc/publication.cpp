@@ -4,6 +4,7 @@
 #include "jit/regalloc/packing.h"
 #include "jit/transfer_storage.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <optional>
@@ -18,6 +19,32 @@ namespace cl::jit::regalloc
             PhysicalLocation location;
         };
 
+        void publish_roots(std::span<const ReferenceMapSite> sites,
+                           std::span<ReferenceMap> maps, const Bundle &bundle,
+                           const SliceCoverage &coverage,
+                           PhysicalLocation location)
+        {
+            if(location.is_stack() &&
+               location.stack().kind() == StackLocationKind::FrameHeader)
+                return;
+
+            // One definition must cover both Early and Late. Adjacent
+            // intervals in a packed bundle may describe different values.
+            for(IntervalIndex i = coverage.first_interval;
+                i <= coverage.last_interval; ++i)
+            {
+                const Interval interval = coverage.interval(bundle, i);
+                auto site = std::ranges::lower_bound(
+                    sites, interval.start, {}, &ReferenceMapSite::position);
+                while(site != sites.end() &&
+                      late(site->position) < interval.stop)
+                {
+                    maps[site->id.value()].locations.push_back(location);
+                    ++site;
+                }
+            }
+        }
+
         template <typename Map>
         void add_transfer(Map &sets, typename Map::key_type key,
                           AllocationType type, PhysicalLocation source,
@@ -29,14 +56,23 @@ namespace cl::jit::regalloc
     }  // namespace
 
     RegisterAllocationPlan publish(const PackedProblem &problem,
-                                   const AllocationState &state)
+                                   const AllocationState &state,
+                                   std::span<const ReferenceMapSite> sites,
+                                   size_t reference_map_count)
     {
         assert(state.pending.empty());
+        assert(std::ranges::is_sorted(sites, {}, &ReferenceMapSite::position));
         size_t count = 0;
         for(const Bundle &bundle: problem.bundles)
             count += bundle.occurrences.size();
 
         RegisterAllocationPlan result;
+        result.reference_maps.resize(reference_map_count);
+        assert(std::ranges::all_of(
+            sites, [reference_map_count](const ReferenceMapSite &site) {
+                return site.position == early(site.position) &&
+                       site.id.value() < reference_map_count;
+            }));
         result.occurrence_assignments.reserve(count);
         for(const BundlePartition &partition: state.bundle_partitions)
         {
@@ -48,6 +84,11 @@ namespace cl::jit::regalloc
                 const SliceBounds &bounds = slice.bounds;
                 const auto location = state.slice_assignment(id);
                 assert(location);
+                // A transfer-only slice can carry a root without occurrences.
+                if(!sites.empty() && bundle.type == AllocationType::GPR64Tagged)
+                    publish_roots(sites, result.reference_maps, bundle,
+                                  slice.coverage, *location);
+
                 for(OccurrenceIndex i = bounds.begin_idx; i < bounds.end_idx;
                     ++i)
                 {

@@ -1364,7 +1364,7 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.targetLaws
 
-/-- info: 'CloverJIT.AllocationDifferential.physicalScratchExcluded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CloverJIT.AllocationDifferential.physicalScratchExcluded' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.physicalScratchExcluded
 
@@ -1412,7 +1412,7 @@ import CloverJIT.AssemblyProofs
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.search
 
-/-- info: 'CloverJIT.AllocationDifferential.eightByteSpills_of_width' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CloverJIT.AllocationDifferential.eightByteSpills_of_width' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms CloverJIT.AllocationDifferential.eightByteSpills_of_width
 

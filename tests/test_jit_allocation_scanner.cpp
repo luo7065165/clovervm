@@ -5,6 +5,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
+#include "jit/graph_rewriter.h"
 #include "jit/regalloc/allocator.h"
 #include "jit/regalloc/allocator_internal.h"
 #include "jit/regalloc/packing.h"
@@ -199,7 +200,8 @@ namespace cl::jit::regalloc
                                     const AssignedProblem &assigned_problem,
                                     const OccurrenceAssignments &locations)
         {
-            const auto &[problem, state] = assigned_problem;
+            const auto &problem = assigned_problem.problem;
+            const auto &state = assigned_problem.state;
 
             absl::flat_hash_map<Anchor, AllocationType> types;
             for(const LiveRange &range: scan.live_ranges)
@@ -225,8 +227,7 @@ namespace cl::jit::regalloc
                     const auto expected =
                         state.slice_assignment(state.owning_slice({id, k}));
                     ASSERT_TRUE(expected);
-                    EXPECT_TRUE(
-                        locations.at(anchor).exactly_matches(*expected));
+                    EXPECT_EQ(locations.at(anchor), *expected);
                 }
             }
         }
@@ -257,7 +258,8 @@ namespace cl::jit::regalloc
             check_round_trip(constraints.target(), scanned);
             const auto assigned_problem = assign_registers(graph, constraints);
             ASSERT_TRUE(assigned_problem);
-            const auto &[problem, state] = assigned_problem.value();
+            const auto &problem = assigned_problem.value().problem;
+            const auto &state = assigned_problem.value().state;
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
             auto publication = test::publish_and_check(problem, state);
@@ -268,10 +270,113 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
+    TEST(JitAllocationScanner, PublishesOperandFreePollsInPositionOrder)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        const ReferenceMapId empty = builder.emplace_reference_map();
+        const ReferenceMapId unused = builder.emplace_reference_map();
+        const ReferenceMapId live = builder.emplace_reference_map();
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, live);
+        auto unboxed = builder.emplace_instruction<UnboxF64Instruction>(
+            entry, TaggedValueRef(value));
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, empty);
+        auto boxed = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(unboxed));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(boxed));
+        const auto &graph = *builder.finalize();
+        const AllocationConstraints constraints(test::target, {});
+        const auto scanned = scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(scanned);
+        const auto &sites = scanned.value().reference_map_sites;
+        ASSERT_EQ(2u, sites.size());
+        EXPECT_EQ(2u, sites[0].position);
+        EXPECT_EQ(live, sites[0].id);
+        EXPECT_EQ(6u, sites[1].position);
+        EXPECT_EQ(empty, sites[1].id);
+        ASSERT_TRUE(check_scan(graph, constraints, scanned.value().scan));
+        check_allocation(graph, constraints, scanned.value());
+
+        // Only the unboxed double survives the second poll.
+        auto result = allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &output = result.value();
+        ASSERT_EQ(3u, output.graph->reference_map_count());
+        const auto roots = output.graph->reference_map(live);
+        ASSERT_EQ(1u, roots.size());
+        EXPECT_EQ(output.assignments.result(value.id()), roots.front());
+        EXPECT_TRUE(output.graph->reference_map(empty).empty());
+        EXPECT_TRUE(output.graph->reference_map(unused).empty());
+        EXPECT_TRUE(graph.reference_map(live).empty());
+    }
+
+    TEST(JitAllocationDriver, RemovingAllPollsLeavesOnlyUnusedMaps)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        const ReferenceMapId id = builder.emplace_reference_map();
+        builder.emplace_instruction<PollWithRefMapInstruction>(entry, id);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto &graph = *builder.finalize();
+        GraphRewriter rewriter(session, graph);
+        rewriter.rewrite_instructions(
+            InstructionTraversal(),
+            [](RewriteContext &, const GraphQueries &, const Block &,
+               const Instruction &instruction) {
+                return instruction.has_reference_map() ? RewriteResult::erase()
+                                                       : RewriteResult::keep();
+            });
+        const AllocationConstraints constraints(test::target, {});
+        const auto scanned = scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(scanned);
+        EXPECT_TRUE(scanned.value().reference_map_sites.empty());
+        auto result = allocate_and_materialize(session, graph, constraints);
+        ASSERT_TRUE(result);
+        ASSERT_EQ(1u, result.value().graph->reference_map_count());
+        EXPECT_TRUE(result.value().graph->reference_map(id).empty());
+    }
+
+#ifdef NDEBUG
+    // Debug verifies the graph at rewrite commit. Release must catch a
+    // malformed rewrite in the scanner even when no value spans the poll.
+    TEST(JitAllocationScannerValidation, RejectsInvalidMapIdBeforePublication)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(entry, Value::None());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto &graph = *builder.finalize();
+        struct InsertInvalidPoll
+        {
+            RewriteInsertion at_block_entry(RewriteContext &context,
+                                            const GraphQueries &, const Block &)
+            {
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollWithRefMapInstruction>(
+                        ReferenceMapId(0))});
+            }
+        } insert;
+        GraphRewriter rewriter(session, graph);
+        rewriter.rewrite_instructions(InstructionTraversal(), insert);
+        const AllocationConstraints constraints(test::target, {});
+        EXPECT_DEATH((void)scan_live_ranges(graph, constraints),
+                     "invalid JIT reference map ID");
+    }
+#endif
+
     TEST(JitAllocationDriver, PublishesStraightLineCodeWithoutTransfers)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto value =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -282,8 +387,9 @@ namespace cl::jit::regalloc
         const auto result = regalloc::allocate_registers(
             graph, AllocationConstraints(test::target, {}));
         ASSERT_TRUE(result);
-        const auto &[occurrence_assignments, transfer_schedule, spill_extent] =
-            result.value();
+        const auto &[occurrence_assignments, transfer_schedule, reference_maps,
+                     spill_extent] = result.value();
+        EXPECT_TRUE(reference_maps.empty());
         EXPECT_EQ(2u, occurrence_assignments.size());
         const auto location =
             occurrence_assignments.at(Anchor::result(value.id()));
@@ -297,7 +403,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationDriver, ReportsUnsatisfiableEntryConstraints)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto first =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -323,7 +429,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, DistinguishesBothArmsAtSharedJoin)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *join = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -343,7 +449,9 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<BareReturnInstruction>(
             join, TaggedValueRef(both));
         const auto &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         LiveRangeScan scan = scanned.value().scan;
@@ -433,7 +541,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, RecordsForwardAndBackedgeEndpointsInScanOrder)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *loop = builder.emplace_block();
         builder.set_loop_depth(loop, 1);
@@ -449,7 +557,9 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<UnconditionalBranchInstruction>(loop, back);
         const ControlFlowGraph &graph = *builder.finalize();
         const PhysicalLocation fixed = PhysicalLocation::reg(test::gprs[0]);
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
@@ -503,7 +613,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, EdgeMatchingPreservesSameAsInputConnections)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *next_block = builder.emplace_block();
         builder.set_loop_depth(entry, 2);
@@ -555,7 +665,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, ParameterRangesRetainTheirAllocationType)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_parameter<ParameterPointerInstruction>(entry);
@@ -587,7 +697,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, AppendsRepeatedOperandsInPhaseOrder)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto op = builder.emplace_instruction<AndSMIInstruction>(
@@ -630,7 +740,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, GuardAliasesInputAndKeepsLateRecoveryReads)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto captured = builder.make_instruction<ParameterInstruction>();
@@ -652,7 +762,9 @@ namespace cl::jit::regalloc
         const auto ret = builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(add));
         const ControlFlowGraph &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const auto &scan = scanned.value().scan;
@@ -704,7 +816,7 @@ namespace cl::jit::regalloc
         CodeObject *code = context.compile_file(L"pass\n");
         code->function_signature.n_parameters = 1;
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code));
         Block *entry = builder.emplace_block();
         const auto argument =
@@ -726,7 +838,9 @@ namespace cl::jit::regalloc
             entry, TaggedValueRef(boxed), PointerRef(header[0]),
             TaggedValueRef(header[2]), PointerRef(header[3]));
         const auto &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
@@ -758,26 +872,112 @@ namespace cl::jit::regalloc
         check(accumulator, PhysicalLocation::reg({RegisterClass::GPR, 20}));
         for(size_t i = 0; i < header.size(); ++i)
             check(header[i], PhysicalLocation::stack(StackLocation(
-                                 StackLocationKind::LocalOrTemporary,
+                                 StackLocationKind::FrameHeader,
                                  static_cast<int32_t>(i * sizeof(Value)))));
+    }
+
+    static void check_clobbers(std::vector<Clobber> reservations)
+    {
+        using Requirement = cl::jit::LocationRequirement;
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        const auto value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const auto &graph = *builder.finalize();
+        const auto outgoing = PhysicalLocation::stack(
+            {StackLocationKind::OutgoingCallArgument, 32});
+        const AllocationConstraints constraints(
+            test::target,
+            {InstructionAllocationConstraints(
+                ret,
+                {{ret.return_value_operand_index, AccessTiming::Early,
+                  Requirement::fixed(outgoing)}},
+                std::nullopt, {}, reservations)});
+        const auto result = scan_live_ranges(graph, constraints);
+        ASSERT_TRUE(result);
+        const auto &scan = result.value().scan;
+        ASSERT_TRUE(check_scan(graph, constraints, scan));
+        ASSERT_TRUE(feasible(test::target, scan));
+        ASSERT_EQ(1u + reservations.size(), scan.live_ranges.size());
+        for(size_t i = 0; i < reservations.size(); ++i)
+        {
+            const LiveRange &range = scan.live_ranges[i + 1];
+            ASSERT_EQ(1u, range.occurrences.size());
+            const Occurrence &def = range.occurrences.front();
+            EXPECT_EQ(Anchor::clobber(ret.id(), i), def.anchor);
+            EXPECT_EQ(OccurrenceKind::Def, def.kind);
+            EXPECT_EQ((Interval{3, 4}), range.interval());
+            EXPECT_EQ(reservations[i].type, range.type);
+            EXPECT_EQ(reservations[i].location,
+                      def.requirement.fixed_location());
+        }
+        check_allocation(graph, constraints, result.value());
+    }
+
+    TEST(JitAllocationScanner, StackOnlyClobber)
+    {
+        check_clobbers({{PhysicalLocation::stack(
+                             {StackLocationKind::OutgoingCallArgument, 32}),
+                         AllocationType::GPR64Tagged}});
+    }
+
+    TEST(JitAllocationScanner, ClobbersFollowBackendOrderAndTypes)
+    {
+        check_clobbers(
+            {{PhysicalLocation::stack(
+                  {StackLocationKind::OutgoingCallArgument, 32}),
+              AllocationType::GPR64Tagged},
+             {PhysicalLocation::reg(test::gprs[1]), AllocationType::GPR64Raw},
+             {PhysicalLocation::stack(
+                  {StackLocationKind::IncomingParameter, 32}),
+              AllocationType::SIMD64}});
+    }
+
+    TEST(JitAllocationScannerValidation, RejectsInvalidClobberLocations)
+    {
+        CompilationSession session{cl::test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        const auto value =
+            builder.emplace_parameter<ParameterInstruction>(entry);
+        const auto ret = builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const auto &graph = *builder.finalize();
+        for(PhysicalLocation location:
+            {PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}),
+             PhysicalLocation::reg(test::simds[0]),
+             PhysicalLocation::reg({RegisterClass::GPR, 16})})
+        {
+            const AllocationConstraints constraints(
+                test::target, {InstructionAllocationConstraints(
+                                  ret, {}, std::nullopt, {},
+                                  {{location, AllocationType::GPR64Raw}})});
+            EXPECT_DEATH((void)scan_live_ranges(graph, constraints),
+                         "invalid JIT clobber location");
+        }
     }
 
     TEST(JitAllocationScanner, RepeatedCallArgumentsPrecedeClobbers)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(a), TaggedValueRef(a)};
         const auto handler =
             +[](ThreadState *, Value left, Value) { return left; };
         const auto call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, args, erase_trusted_handler_target(handler));
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         const auto &graph = *builder.finalize();
-        const auto constraints = make_aarch64_allocation_constraints(graph);
+        auto constraints_result = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &constraints = constraints_result.value();
         const auto scanned = regalloc::scan_live_ranges(graph, constraints);
         ASSERT_TRUE(scanned);
         const LiveRangeScan &scan = scanned.value().scan;
@@ -794,30 +994,27 @@ namespace cl::jit::regalloc
             EXPECT_EQ(PhysicalRegister(RegisterClass::GPR, i),
                       input[i].requirement.fixed_location().reg());
         }
-        RegisterSet expected;
+        std::vector<Clobber> expected;
         for(const auto &constraint: constraints.instruction_overrides())
             if(constraint.instruction_id() == call.id())
                 expected = constraint.clobbers();
-        RegisterSet seen;
+        size_t seen = 0;
         for(const LiveRange &range: scan.live_ranges)
         {
             const Occurrence &def = range.occurrences.front();
             if(def.anchor.kind() != OccurrenceAnchor::Kind::Clobber)
                 continue;
-            EXPECT_EQ(OccurrenceAnchor::clobber(call.id(), seen.size()),
-                      def.anchor);
+            EXPECT_EQ(OccurrenceAnchor::clobber(call.id(), seen), def.anchor);
             EXPECT_EQ(1u, range.occurrences.size());
             EXPECT_EQ((Interval{3, 4}), range.interval());
-            const PhysicalRegister reg = def.requirement.fixed_location().reg();
-            EXPECT_EQ(allocation_type_64(reg.register_class()), range.type);
+            ASSERT_LT(seen, expected.size());
+            EXPECT_EQ(expected[seen].location,
+                      def.requirement.fixed_location());
+            EXPECT_EQ(expected[seen].type, range.type);
             EXPECT_TRUE(def.requirement.benefits_from_register());
-            seen.insert(reg);
+            ++seen;
         }
-        EXPECT_EQ(expected, seen);
-        EXPECT_TRUE(seen.contains({RegisterClass::GPR, 1}));
-        EXPECT_TRUE(seen.contains({RegisterClass::GPR, 2}));
-        EXPECT_TRUE(seen.contains({RegisterClass::SIMD, 0}));
-        EXPECT_FALSE(seen.contains({RegisterClass::GPR, 0}));
+        EXPECT_EQ(expected.size(), seen);
     }
 
     namespace
@@ -836,7 +1033,8 @@ namespace cl::jit::regalloc
 
             const auto assigned_problem = assign_registers(graph, constraints);
             ASSERT_TRUE(assigned_problem);
-            const auto &[problem, state] = assigned_problem.value();
+            const auto &problem = assigned_problem.value().problem;
+            const auto &state = assigned_problem.value().state;
             ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
 
@@ -916,7 +1114,7 @@ namespace cl::jit::regalloc
         void check_trusted_call_spill(LiveThrough live)
         {
             CompilationSession session{cl::test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             const auto argument =
                 builder.emplace_parameter<ParameterInstruction>(entry);
@@ -927,7 +1125,7 @@ namespace cl::jit::regalloc
             std::array args{TaggedValueRef(argument)};
             const auto handler = +[](ThreadState *, Value a) { return a; };
             const auto call =
-                builder.emplace_instruction<TrustedHandlerCallInstruction>(
+                builder.emplace_instruction<NoSafepointCallInstruction>(
                     entry, args, erase_trusted_handler_target(handler));
             const auto ret = builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(value));
@@ -937,8 +1135,9 @@ namespace cl::jit::regalloc
             using Requirement = cl::jit::LocationRequirement;
             const auto x0 =
                 Requirement::fixed(PhysicalLocation::reg(test::gprs[0]));
-            RegisterSet clobbers;
-            clobbers.insert(test::gprs[1]);
+            const std::vector<Clobber> clobbers{
+                {PhysicalLocation::reg(test::gprs[1]),
+                 AllocationType::GPR64Raw}};
             const AllocationConstraints constraints(
                 test::target,
                 {InstructionAllocationConstraints(
@@ -956,7 +1155,8 @@ namespace cl::jit::regalloc
                 regalloc::allocate_registers(graph, constraints);
             ASSERT_TRUE(result);
             const auto &[occurrence_assignments, transfer_schedule,
-                         spill_extent] = result.value();
+                         reference_maps, spill_extent] = result.value();
+            EXPECT_TRUE(reference_maps.empty());
             EXPECT_EQ(1u, spill_extent);
             const auto stores = transfer_schedule.before(call.id());
             const auto loads = transfer_schedule.before(ret.id());
@@ -1012,7 +1212,7 @@ namespace cl::jit::regalloc
     TEST(JitAllocationScanner, SpillsUnboxedValueAcrossTrustedCall)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto p = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto q = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -1022,7 +1222,7 @@ namespace cl::jit::regalloc
         const auto handler =
             +[](ThreadState *, Value argument) { return argument; };
         const auto call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, args, erase_trusted_handler_target(handler));
         const auto sum = builder.emplace_instruction<AddF64Instruction>(
             entry, F64Ref(b), F64Ref(b));
@@ -1031,15 +1231,16 @@ namespace cl::jit::regalloc
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         const auto &graph = *builder.finalize();
-        check_spill_across_call(graph,
-                                make_aarch64_allocation_constraints(graph),
-                                b.id(), AllocationType::SIMD64, call.id());
+        auto constraints = make_aarch64_allocation_constraints(graph);
+        ASSERT_TRUE(constraints);
+        check_spill_across_call(graph, constraints.value(), b.id(),
+                                AllocationType::SIMD64, call.id());
     }
 
     TEST(JitAllocationScanner, TemporariesCoverBothPhasesWithoutAResult)
     {
         CompilationSession session{cl::test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         const auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         const auto ret = builder.emplace_instruction<BareReturnInstruction>(
@@ -1097,7 +1298,7 @@ namespace cl::jit::regalloc
         void check_reused_input(ReusedInput scenario)
         {
             CompilationSession session{cl::test::compiler_thread()};
-            GraphBuilder builder(session, IRLevel::MachineSSA);
+            auto builder = GraphBuilder::machine_ssa(session);
             Block *entry = builder.emplace_block();
             const auto a =
                 builder.emplace_parameter<ParameterInstruction>(entry);

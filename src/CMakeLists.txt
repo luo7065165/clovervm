@@ -191,6 +191,7 @@ add_library(libclovervm_objects OBJECT
     jit/allocation_constraints.cpp
     jit/allocation_constraints.h
     jit/physical_location.h
+    jit/reference_map.h
     jit/allocation_target.h
     jit/regalloc/allocation_state.cpp
     jit/regalloc/allocation_state.h
@@ -217,6 +218,7 @@ add_library(libclovervm_objects OBJECT
     jit/regalloc/problem.h
     jit/regalloc/publication.cpp
     jit/regalloc/publication.h
+    jit/regalloc/reference_map_site.h
     jit/regalloc/priority.cpp
     jit/regalloc/priority.h
     jit/regalloc/placement_search.cpp
@@ -294,6 +296,9 @@ add_library(libclovervm_objects OBJECT
     jit/machine_address.h
     jit/machine_address_internal.h
     jit/machine_code_emitter.h
+    jit/machine_ssa_lowering.cpp
+    jit/machine_ssa_lowering.h
+    jit/machine_ssa_lowering_internal.h
     jit/platform_code_memory.h
     jit/physical_register.cpp
     jit/physical_register.h
@@ -305,8 +310,6 @@ add_library(libclovervm_objects OBJECT
     jit/side_exit_region.cpp
     jit/side_exit_region.h
     jit/side_exit_region_id.h
-    jit/side_exit_lowering.cpp
-    jit/side_exit_lowering.h
     jit/standard_code_memory.cpp
     jit/standard_code_memory.h
     jit/materializer_composition.cpp

@@ -43,12 +43,12 @@ namespace cl::jit
             {
                 case StackLocationKind::IncomingParameter:
                     return "incoming_parameter";
-                case StackLocationKind::LocalOrTemporary:
-                    return "local_or_temporary";
-                case StackLocationKind::OutgoingCallArgument:
-                    return "outgoing_call_argument";
+                case StackLocationKind::FrameHeader:
+                    return "frame_header";
                 case StackLocationKind::SpillSlot:
                     return "spill_slot";
+                case StackLocationKind::OutgoingCallArgument:
+                    return "outgoing_call_argument";
             }
             fatal("invalid stack location kind in JIT dump");
         }
@@ -84,7 +84,7 @@ namespace cl::jit
             explicit IRPrintState(
                 const ControlFlowGraph &graph,
                 const EffectiveAssignments *assignments = nullptr)
-                : assignments_(assignments)
+                : graph_(graph), assignments_(assignments)
             {
                 assert(graph.is_published());
                 for(size_t index = 0; index < graph.blocks().size(); ++index)
@@ -102,6 +102,8 @@ namespace cl::jit
                     }
                 }
             }
+
+            const ControlFlowGraph &graph() const { return graph_; }
 
             size_t block_id(const Block *block) const
             {
@@ -146,6 +148,11 @@ namespace cl::jit
                 return id_for(heap_values_, bits);
             }
 
+            size_t compiled_target_id(const JitCodeObject *target)
+            {
+                return id_for(compiled_targets_, target);
+            }
+
             size_t shape_id(const Shape *shape)
             {
                 return id_for(shapes_, shape);
@@ -173,10 +180,12 @@ namespace cl::jit
                 return position->second;
             }
 
+            const ControlFlowGraph &graph_;
             const EffectiveAssignments *assignments_;
             std::unordered_map<const Block *, size_t> blocks_;
             std::unordered_map<uint32_t, size_t> results_;
             std::unordered_map<uintptr_t, size_t> heap_values_;
+            std::unordered_map<const JitCodeObject *, size_t> compiled_targets_;
             std::unordered_map<const Shape *, size_t> shapes_;
             std::unordered_map<const ValidityCell *, size_t> validities_;
         };
@@ -256,6 +265,13 @@ namespace cl::jit
                     print_input(range[index].instruction_id(), first + index);
                 }
                 write("]");
+            }
+
+            void attribute_JitCodeObject(std::string_view name,
+                                         JitCodeObject *target)
+            {
+                attribute_separator(name);
+                format("jit{}", state_.compiled_target_id(target));
             }
 
             void attribute_Shape(std::string_view name, Shape *shape)
@@ -345,6 +361,25 @@ namespace cl::jit
             {
                 attribute_separator(name);
                 format("{}", pc_offset);
+            }
+
+            void attribute_ReferenceMapId(std::string_view name,
+                                          ReferenceMapId id)
+            {
+                attribute_separator(name);
+                format("rm{}", id.value());
+                if(state_.graph().ir_level() != IRLevel::Machine)
+                    return;
+
+                const auto roots = state_.graph().reference_map(id);
+                write(" [");
+                for(size_t i = 0; i < roots.size(); ++i)
+                {
+                    if(i != 0)
+                        write(", ");
+                    write(format_physical_location(roots[i]));
+                }
+                write("]");
             }
 
             void attribute_SideExitRegionId(std::string_view name,

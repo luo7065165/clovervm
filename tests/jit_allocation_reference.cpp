@@ -121,7 +121,7 @@ namespace cl::jit::regalloc::test
                 const auto &requirement = bundle.occurrences[i].requirement;
                 if(const auto *fixed = requirement.fixed_location_if())
                 {
-                    EXPECT_TRUE(location.aliases(*fixed));
+                    EXPECT_EQ(location, *fixed);
                     EXPECT_TRUE(target.valid_fixed(bundle.type, location));
                     pinned = true;
                 }
@@ -134,7 +134,7 @@ namespace cl::jit::regalloc::test
             if(pinned || allocatable)
                 return;
             for(size_t i = 0; i < spills.count(bundle.type); ++i)
-                if(location.exactly_matches(spills.slot(bundle.type, i)))
+                if(location == (spills.slot(bundle.type, i)))
                     return;
             ADD_FAILURE() << "Expected an allocatable register or a spill slot "
                              "of the slice's size";
@@ -164,7 +164,7 @@ namespace cl::jit::regalloc::test
     RegisterAllocationPlan publish_and_check(const PackedProblem &problem,
                                              const AllocationState &state)
     {
-        RegisterAllocationPlan result = publish(problem, state);
+        RegisterAllocationPlan result = publish(problem, state, {}, 0);
         for(const auto &[position, phase]: result.transfer_plan.splits)
         {
             SCOPED_TRACE(testing::Message() << "split at " << position);

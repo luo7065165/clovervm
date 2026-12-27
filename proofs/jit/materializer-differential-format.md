@@ -79,9 +79,9 @@ mismatch against the unchanged Lean result. Mutations cover branch targets,
 helper routing and coverage, branch identity, copy order and placement,
 missing saves, scratch roles, slot indices, dropped SIMD copies, grouping
 by class and using the writer’s type for a cycle save. The
-[alias case](../../tests/materializer_differential/fixtures/alias_reuse.json)
+[cross-area case](../../tests/materializer_differential/fixtures/alias_reuse.json)
 also checks that replacing a slot with another at the same offset changes
-the result even when it preserves the storage effect.
+the result because the areas are distinct.
 
 Exit 0 means all requested comparisons matched. Exit 1 means valid symbolic
 graphs differed. Exit 2 indicates a runner, output format or invocation
@@ -117,7 +117,7 @@ unreachable blocks. Each class gets four program registers and two distinct
 scratch registers. The slot table has at most six entries. The generator
 can deliberately give two different kinds the same offset. It chooses
 destinations by physical storage and operands by slot index. Incoming
-reads constrain the type at that offset until the phase commits its writes.
+reads constrain the type of that cell until the phase commits its writes.
 Each arm inherits a private copy of the state after the common exit.
 
 The default limits are five blocks, four body instructions per block,
@@ -126,8 +126,8 @@ with `--max-blocks`, `--max-body`, `--max-phases` and `--max-assignments`.
 Arbitrary sequences vary the phase count independently at each point.
 Targeted cases exercise cycles, blocked loads, fan-out and swaps cancelled
 across an exit and one arm. Other cases change slot types, mix classes
-in a cycle, force opposing dependencies or rewrite a destination through
-an alias in a later phase.
+in a cycle, force opposing dependencies or copy between areas at
+the same offset.
 
 The [campaign](../../tests/materializer_differential/campaign.py) uses
 Hypothesis reuse and generation phases with shrinking disabled. The
@@ -171,7 +171,7 @@ to input coverage without emitting a save.
 | Counter | Evidence |
 |---|---|
 | `slot_retyped` | A write changes a known stack type, including one inferred from a read in that phase. |
-| `slot_alias` | One uninterrupted sequence uses distinct slot indices at the same offset. |
+| `slot_alias` | Now called `same_offset_distinct_areas`. One uninterrupted sequence uses distinct areas at the same offset. |
 | `mixed_cycle` | A dependency cycle within one input phase contains multiple allocation types. |
 | `opposing_dependencies` | A phase has cross-class read-before-write dependencies in each direction. A cycle is optional. |
 | `mixed_scratch` | A copy writes a different class’s temporary between saving and consuming a value in one output sequence. |
@@ -211,7 +211,7 @@ The two phases before instruction 1 execute in order.
   },
   "stack_slots": [
     { "kind": "spill_slot", "byte_offset": -56 },
-    { "kind": "local_or_temporary", "byte_offset": -16 }
+    { "kind": "frame_header", "byte_offset": -16 }
   ],
   "blocks": [
     {
@@ -295,12 +295,16 @@ name a reserved register as a program operand.
 
 Stack indices select entries in the zero-based `stack_slots` array.
 Each entry pairs a [kind](../../src/jit/physical_location.h)
-(`incoming_parameter`, `local_or_temporary`, `outgoing_call_argument` or
-`spill_slot`) with a signed 32-bit `byte_offset` from the frame pointer.
-Require unique `(kind, byte_offset)` pairs. Storage is the half-open byte range
-starting at `byte_offset` with the access width. Within one uninterrupted
-sequence all stack ranges must be identical or disjoint. Aliases share
-dependencies, but the output preserves each actual access’s slot index.
+(`incoming_parameter`, `frame_header`, `spill_slot` or `outgoing_call_argument`)
+with a signed 32-bit `byte_offset` from that area's base. Require unique
+`(kind, byte_offset)` pairs. Each stack access occupies a half-open byte range
+within its area. Within one uninterrupted sequence all ranges in a given area
+must be identical or disjoint. The output preserves the slot index.
+
+The generator uses `frame_header` cells only as sources. The C++ runner
+uses the production [Machine IR materializer](../../src/jit/cfg_materializer.cpp),
+which treats any resolved store to a frame-header cell as a fatal compiler
+error. The generic Lean transfer model permits writes to any stack area.
 
 ### Transfer sequences
 
@@ -330,10 +334,9 @@ to each arm’s `transfers` independently, even when targets coincide.
    occupant’s type. A transfer cannot convert a value between types.
 
 In [mixed_cycle.json](../../tests/materializer_differential/fixtures/mixed_cycle.json),
-slots 0 and 1 alias. The entry phase lists `xstack1 ← x1` before
-`d0 ← dstack0`. The load must read the incoming SIMD value before the
-store replaces it. A later phase can then read the GPR value via either
-`xstack0` or `xstack1`.
+slots 0 and 1 have equal offsets in distinct areas. The entry load and
+store are independent. The edge swaps slots 1 and 2 across register
+classes, so it still needs a cycle save.
 
 [Opposing dependencies](../../tests/materializer_differential/fixtures/opposing_dependencies.json)
 isolates the acyclic case. A SIMD load must precede a GPR store at offset

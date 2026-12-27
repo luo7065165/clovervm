@@ -81,6 +81,9 @@ namespace
                             UnsupportedEntryArity:
                             return "UnsupportedEntryArity";
                         case cl::jit::RegisterAllocationError::
+                            UnsupportedNativeCallArity:
+                            return "UnsupportedNativeCallArity";
+                        case cl::jit::RegisterAllocationError::
                             UnsatisfiableRegisterConstraints:
                             return "UnsatisfiableRegisterConstraints";
                     }
@@ -94,6 +97,8 @@ namespace
                             return "PoolOutOfRange";
                         case cl::jit::JitCodeError::StackOffsetOutOfRange:
                             return "StackOffsetOutOfRange";
+                        case cl::jit::JitCodeError::UnsupportedInstruction:
+                            return "UnsupportedInstruction";
                         case cl::jit::JitCodeError::AllocationFailure:
                             return "AllocationFailure";
                         case cl::jit::JitCodeError::PublicationFailure:

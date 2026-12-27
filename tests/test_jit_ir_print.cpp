@@ -6,6 +6,7 @@
 #include "jit/graph_builder.h"
 #include "jit/instruction.h"
 #include "jit/regalloc/allocator.h"
+#include "jit_managed_call_test_support.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -31,10 +32,62 @@ namespace cl::jit
         }
     }  // namespace
 
+    TEST(JitIRPrint, PrintsPollReferenceMapId)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::machine_ssa(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_reference_map();
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, builder.emplace_reference_map());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+        EXPECT_EQ("poll_with_ref_map {reference_map_id = rm1}",
+                  format_instruction(*graph, poll));
+    }
+
+    TEST(JitIRPrint, PrintsMachineRootsOnlyForSurvivingPolls)
+    {
+        CompilationSession session{test::compiler_thread()};
+        std::vector<ReferenceMap> maps(3);
+        maps[0].locations = {PhysicalLocation::reg({RegisterClass::GPR, 9})};
+        maps[2].locations = {
+            PhysicalLocation::reg({RegisterClass::GPR, 3}),
+            PhysicalLocation::stack({StackLocationKind::SpillSlot, -8}),
+            PhysicalLocation::stack({StackLocationKind::IncomingParameter, 32}),
+            PhysicalLocation::stack(
+                {StackLocationKind::OutgoingCallArgument, 32})};
+        auto builder = GraphBuilder::machine(session, std::move(maps));
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto poll = builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(2));
+        builder.emplace_instruction<PollWithRefMapInstruction>(
+            entry, ReferenceMapId(1));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        const ControlFlowGraph *graph = builder.finalize();
+        EXPECT_EQ(
+            "poll_with_ref_map {reference_map_id = rm2 [x3, spill_slot(-8), "
+            "incoming_parameter(32), outgoing_call_argument(32)]}",
+            format_instruction(*graph, poll));
+        EXPECT_EQ(
+            "graph {\n"
+            "bb0(%0):\n"
+            "  poll_with_ref_map {reference_map_id = rm2 [x3, spill_slot(-8), "
+            "incoming_parameter(32), outgoing_call_argument(32)]}\n"
+            "  poll_with_ref_map {reference_map_id = rm1 []}\n"
+            "  bare_return %0\n"
+            "}\n",
+            format_ir(*graph));
+    }
+
     TEST(JitIRPrint, PrintsDenseValuesAndPositionalOperands)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef parameter(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -61,7 +114,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsMachineCopiesWithExplicitLocations)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Machine);
+        auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
         auto parameter = builder.emplace_parameter<ParameterInstruction>(entry);
         PhysicalRegister src(RegisterClass::GPR, 1);
@@ -89,19 +142,21 @@ namespace cl::jit
     TEST(JitIRPrint, AnnotatesRepeatedCallArgumentByOccurrence)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(value), TaggedValueRef(value)};
-        auto call = builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, args,
             erase_trusted_handler_target(test_trusted_binary_handler));
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
+        auto constraints = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints);
         Result<RegisterAllocatedCFG, RegisterAllocationError> allocation =
-            regalloc::allocate_and_materialize(
-                session, *graph, make_aarch64_allocation_constraints(*graph));
+            regalloc::allocate_and_materialize(session, *graph,
+                                               constraints.value());
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &assignments = output.assignments;
@@ -109,8 +164,8 @@ namespace cl::jit
                   "bb0(%0@x0):\n"
                   "  x1 = mov x0\n"
                   "  x2 = mov x0\n"
-                  "  %1@x0 = trusted_handler_call [%0@x1, %0@x2] "
-                  "{handler = <trusted_handler>}\n"
+                  "  %1@x0 = no_safepoint_call [%0@x1, %0@x2] "
+                  "{target = <trusted_handler>}\n"
                   "  bare_return %1@x0\n"
                   "}\n",
                   format_ir(*output.graph, assignments));
@@ -119,7 +174,7 @@ namespace cl::jit
     TEST(JitIRPrint, AnnotatesRebuiltConditionButKeepsEdgeArgumentsSymbolic)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         Block *target = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -132,8 +187,9 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(
             target, TaggedValueRef(result));
         ControlFlowGraph *graph = builder.finalize();
-        AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
         overrides.emplace_back(
@@ -177,7 +233,7 @@ namespace cl::jit
     TEST(JitIRPrint, AnnotatesSpilledExitInputAfterFixedGuardOperand)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::MachineSSA);
+        auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto checked = builder.emplace_parameter<ParameterInstruction>(entry);
         auto saved = builder.emplace_parameter<ParameterInstruction>(entry);
@@ -200,19 +256,24 @@ namespace cl::jit
 
         // Clobber all GPRs at Late. The guard reads its input at Early,
         // while the side exit must recover the saved value from a spill.
-        const AllocationConstraints platform =
-            make_aarch64_allocation_constraints(*graph);
+        auto constraints_result = make_aarch64_allocation_constraints(*graph);
+        ASSERT_TRUE(constraints_result);
+        const AllocationConstraints &platform = constraints_result.value();
         std::vector<InstructionAllocationConstraints> overrides =
             platform.instruction_overrides();
+        std::vector<Clobber> clobbers;
+        for(PhysicalRegister reg: platform.target()
+                                      .register_class(RegisterClass::GPR)
+                                      .allocation_order())
+            clobbers.push_back(
+                {PhysicalLocation::reg(reg), AllocationType::GPR64Raw});
         for(auto &constraint: overrides)
         {
             if(constraint.instruction_id() == guard.id())
                 constraint = InstructionAllocationConstraints(
                     guard, constraint.input_overrides(),
                     constraint.result_override(), constraint.temporaries(),
-                    platform.target()
-                        .register_class(RegisterClass::GPR)
-                        .members());
+                    std::move(clobbers));
         }
         AllocationConstraints constraints(platform.target(),
                                           std::move(overrides));
@@ -236,7 +297,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsTaggedValueClassBySemanticName)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -264,28 +325,28 @@ namespace cl::jit
     TEST(JitIRPrint, HidesTrustedHandlerAddresses)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::array<TaggedValueRef, 1> arguments = {value};
-        TrustedHandlerCallInstruction call =
-            builder.emplace_instruction<TrustedHandlerCallInstruction>(
+        NoSafepointCallInstruction call =
+            builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, arguments,
                 erase_trusted_handler_target(test_trusted_unary_handler));
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_EQ("%1 = trusted_handler_call [%0] "
-                  "{handler = <trusted_handler>}",
+        EXPECT_EQ("%1 = no_safepoint_call [%0] "
+                  "{target = <trusted_handler>}",
                   format_instruction(*graph, call));
     }
 
     TEST(JitIRPrint, SegmentsSnapshotsAndNamesEdgeAttributes)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         Block *join = builder.emplace_block();
         builder.set_loop_depth(join, 2);
@@ -328,11 +389,15 @@ namespace cl::jit
 
     TEST(JitIRPrint, PrintsVariadicCallsAndNonDefaultBlockParameterTypes)
     {
+        StackHeapRoot<JitCodeObject> target =
+            test_support::make_compiled_target(test::compiler_thread());
+        StackHeapRoot<JitCodeObject> plain_target =
+            test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
 
-        TaggedValueRef callable(
+        TaggedValueRef closure(
             builder.emplace_parameter<ParameterInstruction>(entry));
         TaggedValueRef argument(
             builder.emplace_parameter<ParameterInstruction>(entry));
@@ -341,14 +406,13 @@ namespace cl::jit
             builder.emplace_parameter<ParameterPointerInstruction>(entry));
         (void)pointer;
 
-        std::array<ProgramValueRef, 2> captured = {callable, argument};
-        SnapshotRef snapshot(builder.emplace_instruction<SnapshotInstruction>(
-            entry, std::span<const ProgramValueRef>(captured),
-            BytecodePCOffset{9}));
         std::array<TaggedValueRef, 1> arguments = {argument};
-        builder.emplace_instruction<PythonCallInstruction>(
-            entry, callable, snapshot,
-            std::span<const TaggedValueRef>(arguments), BytecodePCOffset{11});
+        builder.emplace_instruction<ManagedCallInstruction>(
+            entry, arguments, plain_target.get(), BytecodePCOffset{9});
+        builder.emplace_instruction<ManagedClosureCallInstruction>(
+            entry, closure, arguments, target.get(), BytecodePCOffset{11});
+        builder.emplace_instruction<ManagedClosureCallInstruction>(
+            entry, argument, arguments, target.get(), BytecodePCOffset{13});
         F64Ref sum(
             builder.emplace_instruction<AddF64Instruction>(entry, f64, f64));
         TaggedValueRef boxed(
@@ -356,16 +420,20 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(entry, boxed);
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_EQ("graph {\n"
-                  "bb0(%0, %1, %2: f64, %3: ptr):\n"
-                  "  %4 = snapshot [%0, %1] {resume_pc_offset = 9}\n"
-                  "  %5 = python_call %0, %4, [%1] "
-                  "{interpreter_return_pc_offset = 11}\n"
-                  "  %6 = add_f64 %2, %2\n"
-                  "  %7 = box_f64 %6\n"
-                  "  bare_return %7\n"
-                  "}\n",
-                  format_ir(*graph));
+        EXPECT_EQ(
+            "graph {\n"
+            "bb0(%0, %1, %2: f64, %3: ptr):\n"
+            "  %4 = managed_call [%1] {compiled_target = jit0, "
+            "interpreter_return_pc_offset = 9}\n"
+            "  %5 = managed_closure_call %0, [%1] {compiled_target = jit1, "
+            "interpreter_return_pc_offset = 11}\n"
+            "  %6 = managed_closure_call %1, [%1] {compiled_target = jit1, "
+            "interpreter_return_pc_offset = 13}\n"
+            "  %7 = add_f64 %2, %2\n"
+            "  %8 = box_f64 %7\n"
+            "  bare_return %8\n"
+            "}\n",
+            format_ir(*graph));
     }
 
     TEST(JitIRPrint, PrintsTheBytecodeStateOrderOnTheGraph)
@@ -377,7 +445,7 @@ namespace cl::jit
         code_object->n_temporaries = 1;
 
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         builder.set_bytecode_state_order(BytecodeStateOrder(*code_object));
         Block *entry = builder.emplace_block();
         TaggedValueRef none(builder.emplace_instruction<ConstInstruction>(
@@ -396,7 +464,7 @@ namespace cl::jit
     TEST(JitIRPrint, PrintsF64ConstantsAsExactBits)
     {
         CompilationSession session{test::compiler_thread()};
-        GraphBuilder builder(session, IRLevel::Core);
+        auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
         ConstF64Instruction constant =
             builder.emplace_instruction<ConstF64Instruction>(

@@ -553,11 +553,11 @@ namespace cl::jit
             outputs.push_back(*specialized);
             return;
         }
-        TrustedHandlerTarget handler =
+        TrustedHandlerTarget target =
             cache.trusted_handler.target(metadata.arity);
         outputs.emplace_back(
-            builder_.emplace_instruction<TrustedHandlerCallInstruction>(
-                block, arguments, handler));
+            builder_.emplace_instruction<NoSafepointCallInstruction>(
+                block, arguments, target));
     }
 
     std::optional<ProgramValueRef>
