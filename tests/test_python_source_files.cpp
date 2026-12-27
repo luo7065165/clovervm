@@ -450,7 +450,8 @@ TEST(HeavyPythonSourceFiles, HtmlSurvivesEverySafepointReclamation)
 TEST(HeavyPythonSourceFiles, ConfigParserSurvivesEverySafepointReclamation)
 {
     for(const char *path: {"tests/python/test_configparser.py",
-                           "tests/python/test_configparser_callbacks.py"})
+                           "tests/python/test_configparser_callbacks.py",
+                           "tests/python/test_configparser_interpolation.py"})
     {
         SCOPED_TRACE(path);
         std::wstring source = read_source_file(path);

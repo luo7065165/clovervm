@@ -1,17 +1,20 @@
-"""Read, edit, and write raw INI configuration."""
+"""Read, edit, and write INI configuration."""
 
 # Parse and lookup semantics referenced to CPython Lib/configparser.py v3.14.10.
-# Portions of the diagnostics and read_dict are adapted from that file.
+# Portions of the diagnostics, interpolation, and read_dict are adapted from that file.
 # Copyright (c) Python Software Foundation.
 # The derived portions are licensed under the PSF License Agreement.
 
 __all__ = [
-    "RawConfigParser", "DEFAULTSECT", "NoSectionError", "NoOptionError",
+    "ConfigParser", "RawConfigParser", "DEFAULTSECT", "MAX_INTERPOLATION_DEPTH",
+    "InterpolationError", "InterpolationSyntaxError", "InterpolationMissingOptionError",
+    "InterpolationDepthError", "NoSectionError", "NoOptionError",
     "DuplicateSectionError", "DuplicateOptionError", "ParsingError",
     "MissingSectionHeaderError", "MultilineContinuationError", "InvalidWriteError",
 ]
 
 DEFAULTSECT = "DEFAULT"
+MAX_INTERPOLATION_DEPTH = 10
 _UNSET = object()
 
 
@@ -30,6 +33,48 @@ class Error(Exception):
 
 class InvalidWriteError(Error):
     """Raised when an option key would be parsed as a header or split at a delimiter."""
+
+
+class InterpolationError(Error):
+    """Base class for interpolation errors."""
+
+    def __init__(self, option, section, msg):
+        self._init_details(option, section, msg, (option, section, msg))
+
+    def _init_details(self, option, section, message, args):
+        Exception.__init__(self, *args)
+        self.option = option
+        self.section = section
+        self.message = message
+
+
+class InterpolationSyntaxError(InterpolationError):
+    """Raised when an option contains invalid interpolation syntax."""
+
+
+class InterpolationMissingOptionError(InterpolationError):
+    """Raised when a substitution refers to a missing option."""
+
+    def __init__(self, option, section, rawval, reference):
+        message = "".join((
+            "Bad value substitution: option ", repr(option), " in section ",
+            repr(section), " contains an interpolation key ", repr(reference),
+            " which is not a valid option name. Raw value: ", repr(rawval),
+        ))
+        self._init_details(option, section, message, (option, section, rawval, reference))
+        self.reference = reference
+
+
+class InterpolationDepthError(InterpolationError):
+    """Raised when substitutions are nested too deeply."""
+
+    def __init__(self, option, section, rawval):
+        message = "".join((
+            "Recursion limit exceeded in value substitution: option ", repr(option),
+            " in section ", repr(section), " contains an interpolation key which cannot be ",
+            "substituted in ", str(MAX_INTERPOLATION_DEPTH), " steps. Raw value: ", repr(rawval),
+        ))
+        self._init_details(option, section, message, (option, section, rawval))
 
 
 class NoSectionError(Error):
@@ -176,8 +221,136 @@ def _unpack_pair(item):
     raise ValueError("not enough values to unpack (expected 2, got " + str(count) + ")")
 
 
+def _reference_end(text, name_start):
+    """Return the end of a nonempty name followed by ')s', or -1."""
+    close = text.find(")", name_start)
+    if close > name_start and text[close + 1:close + 2] == "s":
+        return close + 2
+    return -1
+
+
+def _validate_interpolation(value):
+    # CPython removes escapes first, then references, and reports the offset
+    # of the first remaining percent in that shortened string.
+    text = str.replace(value, "%%", "")
+    start = 0
+    removed = 0
+    while True:
+        percent = text.find("%", start)
+        if percent == -1:
+            return
+        if text[percent + 1:percent + 2] == "(":
+            end = _reference_end(text, percent + 2)
+            if end != -1:
+                removed += end - percent
+                start = end
+                continue
+        raise ValueError(
+            "invalid interpolation syntax in " + repr(value)
+            + " at position " + str(percent - removed)
+        )
+
+
+def _invalid_percent(option, section, rest):
+    return InterpolationSyntaxError(
+        option, section, "'%' must be followed by '%' or '(', found: " + repr(rest)
+    )
+
+
+def _consume_nonstring_override(text, section, option, parts):
+    # items() keeps override objects as supplied. Follow CPython's slice
+    # protocol until the object is consumed or returns a real string.
+    while not isinstance(text, str):
+        if not text:
+            return ""
+        percent = text.find("%")
+        if percent < 0:
+            parts.append(text)
+            return ""
+        if percent > 0:
+            parts.append(text[:percent])
+            text = text[percent:]
+        kind = text[1:2]
+        if kind == "%":
+            parts.append("%")
+            text = text[2:]
+            continue
+        if kind == "(":
+            if not isinstance(text, str):
+                raise TypeError(
+                    "expected string or bytes-like object, got " + repr(text.__class__.__name__)
+                )
+            if str.startswith(text, "%("):
+                # This reference is already being consumed in the current step.
+                return str.__str__(text)
+            raise InterpolationSyntaxError(
+                option, section, "bad interpolation variable reference " + repr(text)
+            )
+        raise _invalid_percent(option, section, text)
+    return text
+
+
+def _expand_interpolation(parser, section, option, text, layers, parts, depth):
+    # Diagnostics look up the stored outer option at each step, ignoring vars.
+    raw_value = parser.get(section, option, raw=True, fallback=text)
+    if depth > MAX_INTERPOLATION_DEPTH:
+        raise InterpolationDepthError(option, section, raw_value)
+    if not isinstance(text, str):
+        text = _consume_nonstring_override(text, section, option, parts)
+    if not text:
+        return
+    # Offsets refer to the stored characters, including on str subclasses.
+    text = str.__str__(text)
+
+    start = 0
+    while True:
+        percent = text.find("%", start)
+        if percent == -1:
+            parts.append(text if start == 0 else text[start:])
+            return
+        if percent > start:
+            parts.append(text[start:percent])
+        kind = text[percent + 1:percent + 2]
+        if kind == "%":
+            parts.append("%")
+            start = percent + 2
+            continue
+        if kind != "(":
+            raise _invalid_percent(option, section, text[percent:])
+
+        name_start = percent + 2
+        end = _reference_end(text, name_start)
+        if end == -1:
+            raise InterpolationSyntaxError(
+                option, section, "bad interpolation variable reference " + repr(text[percent:])
+            )
+        name = parser.optionxform(text[name_start:end - 2])
+        for values in layers:
+            try:
+                value = values[name]
+            except KeyError:
+                continue
+            break
+        else:
+            raise InterpolationMissingOptionError(option, section, raw_value, name)
+        # A literal terminal value does not use another expansion level.
+        if "%" in value:
+            _expand_interpolation(parser, section, option, value, layers, parts, depth + 1)
+        else:
+            parts.append(value)
+        start = end
+
+
+def _interpolate(parser, section, option, value, layers):
+    parts = []
+    _expand_interpolation(parser, section, option, value, layers, parts, 1)
+    return "".join(parts)
+
+
 class RawConfigParser:
     """Read, edit, and write INI values without interpolation."""
+
+    _interpolation_enabled = False
 
     BOOLEAN_STATES = {
         "1": True, "yes": True, "true": True, "on": True,
@@ -214,8 +387,11 @@ class RawConfigParser:
         self._comment_prefixes = _comment_prefixes(comment_prefixes)
         self._inline_comment_prefixes = _comment_prefixes(inline_comment_prefixes)
         if defaults:
-            for item in defaults.items():
-                self._defaults[self.optionxform(item[0])] = item[1]
+            self._read_defaults(defaults)
+
+    def _read_defaults(self, defaults):
+        for item in defaults.items():
+            self._defaults[self.optionxform(item[0])] = item[1]
 
     def defaults(self):
         return self._defaults
@@ -251,7 +427,8 @@ class RawConfigParser:
 
     def set(self, section, option, value=None):
         # The raw parser truth-tests the value before resolving the section.
-        bool(value)
+        if bool(value) and self._interpolation_enabled:
+            _validate_interpolation(value)
         options = self._mutation_options(section)
         options[self.optionxform(option)] = value
 
@@ -272,7 +449,7 @@ class RawConfigParser:
         return list(names)
 
     def items(self, section, raw=False, vars=None):
-        """Return the raw option names and values for an explicit section."""
+        """Return the option names and values for an explicit section."""
         values = self._defaults.copy()
         try:
             values.update(self._sections[section])
@@ -287,10 +464,15 @@ class RawConfigParser:
                 values[self.optionxform(pair[0])] = pair[1]
 
         # Match the raw flag's truth test even when there are no options.
-        bool(raw)
+        interpolate = not bool(raw) and self._interpolation_enabled
+        if interpolate:
+            layers = (values,)
         result = []
         for key in keys:
-            result.append((key, values[key]))
+            value = values[key]
+            if interpolate:
+                value = _interpolate(self, section, key, value, layers)
+            result.append((key, value))
         return result
 
     def optionxform(self, optionstr):
@@ -335,8 +517,9 @@ class RawConfigParser:
             except KeyError:
                 continue
             # RawConfigParser evaluates this flag after a successful lookup.
-            bool(raw)
-            return value
+            if bool(raw) or not self._interpolation_enabled or value is None:
+                return value
+            return _interpolate(self, section, option, value, layers)
         if fallback is not _UNSET:
             return fallback
         raise NoOptionError(option, section)
@@ -600,3 +783,32 @@ class RawConfigParser:
                 messages.append(_error_line(item[0], item[1]))
             error.message = "".join(messages)
             raise error
+
+
+class ConfigParser(RawConfigParser):
+    """Read, edit, and write INI values with basic interpolation."""
+
+    _interpolation_enabled = True
+
+    def _read_defaults(self, defaults):
+        # Constructor defaults use read_dict's coercion but defer syntax
+        # validation until an interpolating read.
+        enabled = self._interpolation_enabled
+        self._interpolation_enabled = False
+        try:
+            self.read_dict({self.default_section: defaults})
+        finally:
+            self._interpolation_enabled = enabled
+
+    def add_section(self, section):
+        if not isinstance(section, str):
+            raise TypeError("section names must be strings")
+        RawConfigParser.add_section(self, section)
+
+    def set(self, section, option, value=None):
+        if not isinstance(option, str):
+            raise TypeError("option keys must be strings")
+        if not self._allow_no_value or value:
+            if not isinstance(value, str):
+                raise TypeError("option values must be strings")
+        RawConfigParser.set(self, section, option, value)
