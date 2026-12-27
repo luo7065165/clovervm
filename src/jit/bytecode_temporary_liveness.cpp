@@ -64,20 +64,18 @@ namespace cl::jit
           live_before_(
               code_object.n_temporaries == 0 ? 0 : largest_block_size(decoder),
               code_object.n_temporaries),
-          scratch_(2, code_object.n_temporaries),
-          n_locals_(code_object.n_locals),
-          n_temporaries_(code_object.n_temporaries)
+          scratch_(2, code_object.n_temporaries), order_(code_object)
     {
-        if(n_temporaries_ == 0)
+        if(order_.n_temporaries() == 0)
             return;
 
         const size_t block_count = decoder.blocks().size();
         const ExceptionalEdges exceptional(decoder);
-        BitSetVector use(block_count, n_temporaries_);
+        BitSetVector use(block_count, order_.n_temporaries());
         // The first rows hold whole-block definitions. Each additional row
         // holds the definitions preceding one exceptional edge.
         BitSetVector def(block_count + exceptional.edges.size(),
-                         n_temporaries_);
+                         order_.n_temporaries());
         for(const BytecodeBlock &block: decoder.blocks())
         {
             BytecodeBlockId id = block.id();
@@ -96,17 +94,17 @@ namespace cl::jit
                 }
                 for(BytecodeValueLocation source: instruction.sources())
                 {
-                    if(is_temporary(source))
+                    if(order_.is_temporary(source))
                     {
-                        uint32_t temp = temporary_index(source);
+                        uint32_t temp = order_.temporary_index(source);
                         if(!block_def.test(temp))
                             block_use.set(temp);
                     }
                 }
                 for(BytecodeValueLocation destination:
                     instruction.destinations())
-                    if(is_temporary(destination))
-                        block_def.set(temporary_index(destination));
+                    if(order_.is_temporary(destination))
+                        block_def.set(order_.temporary_index(destination));
                 ++index;
             }
             assert(edge == end);
@@ -154,7 +152,7 @@ namespace cl::jit
 
     void BytecodeTemporaryLiveness::prepare_block(const BytecodeBlock &block)
     {
-        if(n_temporaries_ == 0)
+        if(order_.n_temporaries() == 0)
             return;
 
         BitSetView live = scratch_[0];
@@ -167,11 +165,11 @@ namespace cl::jit
         {
             --index;
             for(BytecodeValueLocation destination: instruction.destinations())
-                if(is_temporary(destination))
-                    live.clear(temporary_index(destination));
+                if(order_.is_temporary(destination))
+                    live.clear(order_.temporary_index(destination));
             for(BytecodeValueLocation source: instruction.sources())
-                if(is_temporary(source))
-                    live.set(temporary_index(source));
+                if(order_.is_temporary(source))
+                    live.set(order_.temporary_index(source));
 
             // A throwing instruction may leave its destination unwritten.
             if(!spans.empty() && index < spans.back().end_instruction)

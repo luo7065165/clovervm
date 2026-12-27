@@ -2,6 +2,7 @@
 #define CL_JIT_BYTECODE_TEMPORARY_LIVENESS_H
 
 #include "bytecode/bytecode_decoder.h"
+#include "jit/bytecode_state.h"
 #include "util/bit_set_vector.h"
 
 #include <cassert>
@@ -26,25 +27,12 @@ namespace cl::jit
         }
 
     private:
-        bool is_temporary(BytecodeValueLocation location) const
-        {
-            return location.is_stack_slot() &&
-                   location.frame_offset < -int32_t(n_locals_);
-        }
-
-        uint32_t temporary_index(BytecodeValueLocation location) const
-        {
-            assert(is_temporary(location));
-            return uint32_t(-1 - location.frame_offset) - n_locals_;
-        }
-
         void union_successors(const BytecodeBlock &block, BitSetView live);
 
         BitSetVector live_in_;
         BitSetVector live_before_;
         BitSetVector scratch_;
-        uint32_t n_locals_;
-        uint32_t n_temporaries_;
+        BytecodeStateOrder order_;
         uint32_t prepared_instruction_count_ = 0;
     };
 }  // namespace cl::jit
