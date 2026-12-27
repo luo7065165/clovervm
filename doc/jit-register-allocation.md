@@ -1634,6 +1634,31 @@ The bound uses the index partition, incoming points and the derived
 endpoint order within each bundle. [Transfer reconstruction](#finding-the-source-slice)
 uses source uniqueness separately.
 
+### Bounding 32-bit indices
+
+The scanner can bound storage more tightly than the termination proof
+requires. Let `O` count all occurrences and `C` sum the lengths of the
+scanned live ranges. Overlapping ranges contribute separately. Gaps
+between ranges contribute nothing.
+
+An empty slice with incoming point `P` has a supplying definition before
+`P` and a use at or after `P`. Its range therefore covers both `P − 1`
+and `P`. Successive empty slices in a bundle have incoming points at
+least two positions apart. The defining anchor distinguishes positions
+charged to different ranges. Thus at most `C / 2` slices are empty.
+[Lean proves](../proofs/jit/CloverJIT/Allocation/IndexBoundProofs.lean)
+that the total active slice count `S` satisfies `2S ≤ 2O + C`.
+
+With `B` initial bundles, each split appends two children and retires
+one parent. The slice vector therefore holds `B + 2(S − B) = 2S − B`
+entries. The [scanner](../src/jit/regalloc/live_range_scanner.cpp)
+checks [`2O + C ≤ 2^32`](../src/jit/regalloc/problem.cpp) before
+connecting edges. This also bounds the number of ranges, bundles and
+occurrences. Every connection has a distinct source occurrence, so there
+are at most `2O` incident entries, strictly fewer than `2^32` for a
+nonempty scan. The scanner checks live range IDs separately because it
+uses them while constructing the ranges.
+
 ### Global termination measure
 
 Use the lexicographic order on a pair of natural numbers.
@@ -1920,21 +1945,26 @@ Each entry in the pending binary heap caches that priority alongside the
 slice ID. The smallest ID wins ties within a group after comparing coverage
 in the normal group. Heap comparisons need no access to the slice vector.
 
-Every active unassigned slice appears exactly once in the queue between
-decisions. Selection peeks at the root. Placement removes the selected
-slice and splitting replaces it with both children. Eviction requeues
-each victim once. Explicit fixture actions may select a different slice,
-in which case removal uses a linear search and rebuilds the heap.
+The strategy owns the queue for the duration of `run_strategy()`. It builds the
+heap from active unassigned slices and pops one slice per decision. After a split
+it enqueues both children. After an eviction it enqueues each victim returned
+by `place()`. Between decisions the heap contains every active unassigned
+slice exactly once.
+
+An empty heap ends the production loop. Explicit fixture actions call
+the same mechanisms without a heap. The differential runner publishes
+only if every active slice in the report has a location. At that point
+`assign()` starts with an empty heap and takes no further steps.
 
 ### Choosing a step
 
 The [C++ assignment loop](../src/jit/regalloc/assignment.cpp) chooses a
-step for the head of the pending queue. Selection updates only search
+step for the selected slice. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
 `FreshSpill` decision grows the frame only during application. If its
-offset cannot be represented, report `FrameOverflow` and leave the slice
-pending. A blocked slice also remains pending.
+offset cannot be represented, report `FrameOffsetOverflow` and leave the slice
+unassigned. A blocked slice also remains unassigned.
 
 Check the [requirement summary](#slice-location-requirements) first.
 `Incompatible` admits no placement. Go directly to a
@@ -2121,7 +2151,7 @@ these costs without changing any assignments.
 
 ### Choosing a split point
 
-Both kinds of split return two unassigned children to the queue. The
+Both kinds of split return two unassigned children to the strategy. The
 [cut rules](#linear-splits) determine which combinations of occurrence
 index and transfer point are legal.
 
@@ -2299,8 +2329,8 @@ Only the chosen [assignment step](#assignment-steps) changes the partition
 or its locations.
 
 The assigner borrows `PackedProblem` by const reference.
-[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns the pending
-queue, spill region, occupancy tables, conflict marks, scratch storage and
+[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns the spill
+region, occupancy tables, conflict marks, scratch storage and
 three indexed vectors. Typed IDs connect the state to the packed problem
 without storing pointers into either object's vectors.
 
@@ -2314,15 +2344,18 @@ without storing pointers into either object's vectors.
 creates one unassigned slice per bundle, including bundles with incompatible
 requirements. It covers all occurrences and has no split points. Each
 partition stores its first ID inline. `add_slice` appends a slice and an
-empty assignment together and enqueues the new slice. The caller updates
-the partition. IDs survive
+empty assignment together. The caller updates the partition. IDs survive
 vector growth, so callers can reacquire references after adding slices.
 
 Placement and eviction change the assignment without changing the slice.
 Splitting appends two new slices and replaces the parent ID in the partition.
 Retired slices remain readable by ID. Only partition members are active.
-Publication derives the occurrence map and transfer schedule from the
-completed state and the immutable problem.
+
+On success, `assign()` moves the slice, location and partition vectors into
+a read-only [`RegisterAllocationResult`](../src/jit/regalloc/assignment.h)
+and records the final spill boundary. This preserves slice IDs without a
+second pass. The production driver releases the working storage before
+publication, which reads the result and the immutable packed problem.
 
 ### Constant-time slice creation
 
@@ -2584,17 +2617,15 @@ prefix into scratch storage and merge the remaining entries with the
 slice's clipped intervals.
 
 When evicting, `Place` combines eviction and insertion in one filtered merge.
-Remove the selected slice from the pending queue first. A victim with
-lower eviction priority can have higher allocation priority and would
-otherwise displace the selected slice from the heap root.
 Merge the location's occupancy vector and the selected slice's clipped
 intervals in start order into a reusable scratch vector owned by the
 assignment. Skip every entry whose owner carries the
 [current generation](#tracking-conflicting-slices).
 On the first such entry for each victim, clear its assigned location
-and requeue it. Leave its stamp intact. Later entries for the same victim
-still get skipped, but the absent location prevents a second enqueue.
-This removes even intervals outside the selected slice's coverage.
+and append its ID to the returned `EvictedSlices` vector. The first four
+IDs fit inline. Leave the stamp intact so later intervals of the same
+victim are skipped too, even outside the selected slice's coverage.
+The cleared location prevents recording the victim twice.
 
 The probe has identified every conflicting owner, so the surviving
 intervals and the new intervals are disjoint. Swap the completed vector
@@ -2774,13 +2805,18 @@ its two indices coincide.
 
 ## Publishing the result
 
-[C++ publication](../src/jit/regalloc/publication.cpp) walks the active
-slices of each bundle in partition order. In one traversal it builds the
-[occurrence map](#occurrence-assignments) and the `RegisterTransferPlan`.
-The plan holds [split transfers](#reconstructing-split-transfers-in-one-pass)
-by numerical position and edge transfers by edge ID. The driver
-[attaches](#transfer-placement) the plan to the original graph to produce
-the schedule consumed by the materializer.
+[C++ publication](../src/jit/regalloc/publication.cpp) returns
+`RegisterAllocation` directly. In one traversal of the active slices in
+partition order, `publish_slices` fills the [occurrence map](#occurrence-assignments)
+and [reference maps](jit-reference-maps.md#root-selection-during-publication)
+and returns a `RegisterTransferPlan`. The plan groups
+[split transfers](#reconstructing-split-transfers-in-one-pass) by numerical
+position and edge transfers by edge ID. The differential runner compares
+these groups with Lean without constructing a graph.
+
+In the JIT, `publish` [attaches](#transfer-placement) these transfers to
+the original graph by ID and records the spill extent. The materializer
+consumes the resulting schedule.
 
 For each `EdgeArgument`, visit its [incident entries](#finalizing-bundles).
 The current slice supplies the source location. Look up the
@@ -3029,7 +3065,7 @@ order. The index is stable within the size class. Each lookup constructs a
 `PhysicalLocation` with stack kind `SpillSlot` on demand. Reusing a slot
 leaves the boundary unchanged. The caller computes the spill extent,
 including padding, as `int64_t(initial_boundary) - final_boundary`.
-With the JIT's zero initial boundary, `AssignedProblem::managed_frame_spill_extent()`
+With the JIT's zero initial boundary, `RegisterAllocationResult::managed_frame_spill_extent()`
 divides `-int64_t(final_boundary)` by `sizeof(Value)` to report runtime slots.
 Even at `INT32_MIN`, the extent fits in a `uint32_t` (2²⁸ eight-byte slots).
 

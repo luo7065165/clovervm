@@ -366,6 +366,9 @@ namespace cl::jit::regalloc::differential
             decode_connections(input.at("connections"), problem);
             if(!well_formed(problem.target, problem.scan))
                 throw FormatError("ill-formed allocation problem");
+            if(!problem.scan.fits_index_limits())
+                throw FormatError(
+                    "register allocation exceeds 32-bit index capacity");
             problem.packed = finalize(problem.target, problem.scan,
                                       pack(problem.scan), problem.frequencies);
             decode_actions(problem, actions);

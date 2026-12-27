@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <string>
 
 namespace cl::jit::regalloc::differential
@@ -118,21 +119,22 @@ namespace cl::jit::regalloc::differential
             return parse_problem(input.dump());
         }
 
-        void check_strategy(Problem p, AssignmentStatus expected)
+        void check_strategy(Problem p,
+                            std::optional<RegisterAllocationError> expected)
         {
             ASSERT_TRUE(well_formed(p.target, p.scan));
-            ASSERT_EQ(expected == AssignmentStatus::Complete,
-                      feasible(p.target, p.scan));
+            ASSERT_EQ(!expected, feasible(p.target, p.scan));
             // The differential decoder packs in fixture order. Let the
             // production strategy choose its own merge order here.
             order_connections_for_packing(p.scan);
             const PackedProblem problem =
                 finalize(p.target, p.scan, pack(p.scan), p.frequencies);
             auto state = initial_allocation_state(p.target, problem, 0);
-            ASSERT_EQ(expected,
-                      assign(p.target, problem, p.frequencies, state));
-            EXPECT_EQ(expected == AssignmentStatus::Complete,
-                      state.pending.empty());
+            const auto status =
+                run_strategy(p.target, problem, p.frequencies, state);
+            ASSERT_EQ(expected.has_value(), status.has_error());
+            if(expected)
+                EXPECT_EQ(*expected, status.error());
             test::check_assignment(p.target, problem, state);
         }
     }  // namespace
@@ -154,14 +156,15 @@ namespace cl::jit::regalloc::differential
         for(const char *name: feasible_fixtures)
         {
             SCOPED_TRACE(name);
-            check_strategy(without_actions(name), AssignmentStatus::Complete);
+            check_strategy(without_actions(name), std::nullopt);
         }
     }
 
     TEST(JitAllocatorFormat, StrategyReportsBlockedProblem)
     {
-        check_strategy(without_actions("allocation-blocked"),
-                       AssignmentStatus::Blocked);
+        check_strategy(
+            without_actions("allocation-blocked"),
+            RegisterAllocationError::UnsatisfiableRegisterConstraints);
     }
 
     TEST(JitAllocatorFormat, BoundsOwnersSeparatelyFromIndices)

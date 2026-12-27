@@ -148,6 +148,23 @@ namespace cl::jit::regalloc
         };
     }  // namespace
 
+    bool LiveRangeScan::fits_index_limits() const
+    {
+        // Each active slice consumes an occurrence or two covered positions.
+        // Each split appends two children and retains the retired parent.
+        uint64_t remaining = uint64_t{1} << 32;
+        for(const LiveRange &range: live_ranges)
+        {
+            const Interval interval = range.interval();
+            const Position length = interval.stop - interval.start;
+            if(length > remaining ||
+               range.occurrences.size() > (remaining - length) / 2)
+                return false;
+            remaining -= length + 2 * range.occurrences.size();
+        }
+        return true;
+    }
+
     bool well_formed(const AllocationTarget &target, const LiveRangeScan &scan)
     {
         absl::flat_hash_set<OccurrenceAnchor> anchors;

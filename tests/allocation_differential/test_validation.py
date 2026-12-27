@@ -112,15 +112,26 @@ class ValidationTests(unittest.TestCase):
                 problem["connections"][0][1][1] = owner
                 self.assertEqual(compare.compare(problem), expected)
         problem = fixture("allocation-reload")
-        use = problem["live_ranges"][0]["occurrences"][1]
+        definition, use = problem["live_ranges"][0]["occurrences"]
+        definition["position"] = 2**64 - 5
         use["anchor"][2] = 2**64 - 1
         use["position"] = 2**64 - 3
         self.assertEqual(compare.compare(problem), "feasible")
         use["position"] += 1
         self.assertEqual(compare.compare(problem), "rejected")
+        definition["position"] = 1
         use["position"] = 4
         use["anchor"][2] += 1
         self.assertEqual(compare.compare(problem), "rejected")
+
+    def test_index_budget(self):
+        problem = fixture("allocation-reload")
+        use = problem["live_ranges"][0]["occurrences"][1]
+        for position, expected in ((2**32 - 4, "feasible"), (2**32 - 3, "rejected"),
+                                   (2**64 - 3, "rejected")):
+            with self.subTest(position=position):
+                use["position"] = position
+                self.assertEqual(compare.compare(problem), expected)
 
 
 class RunnerTests(unittest.TestCase):

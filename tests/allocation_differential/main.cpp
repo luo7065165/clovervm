@@ -1,6 +1,6 @@
 #include "format.h"
 
-#include "jit/regalloc/allocation_state.h"
+#include "jit/regalloc/assignment.h"
 #include "jit/regalloc/publication.h"
 #include "jit/regalloc/split.h"
 
@@ -153,7 +153,8 @@ namespace
     }
 
     Json encode_publication(const LiveRangeScan &scan,
-                            const RegisterAllocationPlan &plan,
+                            const OccurrenceAssignments &locations,
+                            const RegisterTransferPlan &plan,
                             const std::vector<cl::jit::StackExtent> &cells)
     {
         Json occurrences = Json::array();
@@ -161,10 +162,9 @@ namespace
             for(const Occurrence &o: range.occurrences)
                 occurrences.push_back(
                     {differential::encode_anchor(o.anchor),
-                     differential::encode_location(
-                         cells, range.type,
-                         plan.occurrence_assignments.at(o.anchor))});
-        if(occurrences.size() != plan.occurrence_assignments.size())
+                     differential::encode_location(cells, range.type,
+                                                   locations.at(o.anchor))});
+        if(occurrences.size() != locations.size())
             throw std::logic_error("unexpected published occurrence");
 
         const auto moves = [&](const cl::jit::ParallelTransfer &transfers) {
@@ -177,11 +177,11 @@ namespace
             return result;
         };
         Json splits = Json::array();
-        for(const auto &[position, transfers]: plan.transfer_plan.splits)
+        for(const auto &[position, transfers]: plan.splits)
             splits.push_back(
                 {{"position", position}, {"moves", moves(transfers)}});
         Json edges = Json::array();
-        for(const auto &[edge, transfers]: plan.transfer_plan.edges)
+        for(const auto &[edge, transfers]: plan.edges)
             edges.push_back(
                 {{"edge", edge.value()}, {"moves", moves(transfers)}});
         return {{"occurrences", std::move(occurrences)},
@@ -190,7 +190,7 @@ namespace
     }
 
     void report_publication(Json &report, const differential::Problem &problem,
-                            const AllocationState &state, UsedSpills used)
+                            AllocationState &&state, UsedSpills used)
     {
         if(used.unsupported_width)
         {
@@ -206,8 +206,17 @@ namespace
                 state.spill_region.slot(cl::jit::AllocationType::GPR64Raw, i);
             cells.push_back({slot.stack(), 8});
         }
-        report["publication"] = encode_publication(
-            problem.scan, publish(problem.packed, state, {}, 0), cells);
+        // All active slices already have locations. The strategy starts with
+        // an empty queue and returns the result without taking another step.
+        auto result = assign(problem.target, problem.packed,
+                             problem.frequencies, std::move(state));
+        if(!result)
+            throw std::logic_error("completed fixture failed to publish");
+        OccurrenceAssignments locations;
+        const RegisterTransferPlan transfers =
+            publish_slices(problem.packed, *result, locations);
+        report["publication"] =
+            encode_publication(problem.scan, locations, transfers, cells);
     }
 
     bool apply_action(const differential::Problem &problem,
@@ -278,6 +287,7 @@ namespace
         for(const auto &action: problem.actions)
             accepted.push_back(apply_action(problem, state, action));
 
+        bool complete = true;
         UsedSpills used;
         Json bundle_partitions = Json::array();
         for(size_t index = 0; index < count; ++index)
@@ -289,9 +299,12 @@ namespace
                 const Slice &slice = state.slices.at(sid.value());
                 if(slice.bundle != id)
                     throw std::logic_error("slice belongs to another bundle");
-                slices.push_back(inspect_slice(
-                    problem, state.spill_region, packed.bundle(id), slice,
-                    state.slice_assignment(sid), used));
+                const auto location = state.slice_assignment(sid);
+                if(!location)
+                    complete = false;
+                slices.push_back(inspect_slice(problem, state.spill_region,
+                                               packed.bundle(id), slice,
+                                               location, used));
             }
             bundle_partitions.push_back(std::move(slices));
         }
@@ -299,8 +312,8 @@ namespace
                        {"accepted", std::move(accepted)},
                        {"assignment", std::move(bundle_partitions)},
                        {"bundles", std::move(bundles)}};
-        if(state.pending.empty())
-            report_publication(report, problem, state, used);
+        if(complete)
+            report_publication(report, problem, std::move(state), used);
         return report;
     }
 }  // namespace

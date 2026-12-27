@@ -493,25 +493,24 @@ recording the [site](../src/jit/regalloc/reference_map_site.h), even if
 the poll has no roots. Publication asserts this precondition in Debug.
 
 [`ScanResult`](../src/jit/regalloc/live_range_scanner.h) owns the site
-vector. It moves through [`AssignedProblem`](../src/jit/regalloc/allocator_internal.h)
-alongside the packed problem and assignment state. Packing, splitting and
-placement never consult it. The vector is already sorted by position. A
+vector. The [register allocator driver](../src/jit/regalloc/allocator.cpp)
+keeps it alongside the packed problem until publication. Packing, splitting
+and placement never consult it. The vector is already sorted by position. A
 rewrite can reorder or remove stops, so neither the ID order nor the array
 size tells us which stops a slice covers.
 
 ### Root selection during publication
 
-The [allocation driver](../src/jit/regalloc/allocator.cpp) passes
-[`publish`](../src/jit/regalloc/publication.cpp) a borrowed span of sites
-and the source CFG's map array size. Publication has no graph dependency. [Graph-free fixtures](../tests/allocation_differential/main.cpp)
-can supply an empty span and zero count.
+The [register allocator driver](../src/jit/regalloc/allocator.cpp) passes
+the original graph and a borrowed span of sites to
+[`publish`](../src/jit/regalloc/publication.cpp). It sizes the reference
+map vector in [`RegisterAllocation`](../src/jit/regalloc/publication.h)
+once to match the graph's map count, including unused indices.
+`publish_slices` fills the maps alongside the occurrence locations and
+transfers. [Graph-free fixtures](../tests/allocation_differential/main.cpp)
+call it directly and omit the optional sites and maps.
 
-The [allocation plan](../src/jit/regalloc/publication.h) stores
-`std::vector<ReferenceMap> reference_maps` alongside occurrence assignments
-and transfers. Publication sizes the vector once to match the source
-array, including unused indices.
-
-For each final slice in [allocation state](../src/jit/regalloc/allocation_state.h),
+For each active slice in the [completed result](../src/jit/regalloc/assignment.h),
 publication reads its assigned physical location before visiting its
 occurrences. It applies this rule to the whole slice.
 

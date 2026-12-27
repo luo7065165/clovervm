@@ -64,7 +64,8 @@ private def checkIntegerBounds (p : Problem) : IO Unit := do
   let _ ← parse (input.replace "13, 0" ("13, " ++ max))
   reject "13, 0" ("13, " ++ overflow) "uint64"
   reject "[6, 10]" ("[" ++ overflow ++ ", 10]") "uint64"
-  let _ ← parse ((input.replace r#""position": 8"# r#""position": 18446744073709551612"#).replace
+  let high := input.replace r#""position": 7"# r#""position": 18446744073709551611"#
+  let _ ← parse ((high.replace r#""position": 8"# r#""position": 18446744073709551612"#).replace
     r#""position": 9"# r#""position": 18446744073709551613"#)
   reject r#""position": 9"# r#""position": 18446744073709551614"# "next position"
   let _ ← parse (input.replace "-8" "-2147483648")

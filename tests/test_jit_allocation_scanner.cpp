@@ -7,7 +7,7 @@
 #include "jit/graph_builder.h"
 #include "jit/graph_rewriter.h"
 #include "jit/regalloc/allocator.h"
-#include "jit/regalloc/allocator_internal.h"
+#include "jit/regalloc/assignment.h"
 #include "jit/regalloc/packing.h"
 #include "jit/regalloc/publication.h"
 #include "jit/register_allocation_error.h"
@@ -15,6 +15,7 @@
 #include "jit_allocation_reference.h"
 #include "jit_allocation_target.h"
 #include "jit_transfer_verifier.h"
+#include "object_model/value.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
@@ -141,10 +142,10 @@ namespace cl::jit::regalloc
             return ::testing::AssertionSuccess();
         }
 
-        void check_round_trip(const AllocationTarget &target, ScanResult result)
+        void check_round_trip(const AllocationTarget &target,
+                              const ScanResult &result)
         {
-            LiveRangeScan &scan = result.scan;
-            order_connections_for_packing(scan);
+            const LiveRangeScan &scan = result.scan;
             const std::string json =
                 differential::serialize_problem(target, result);
             ::testing::Test::RecordProperty("allocation_problem", json);
@@ -197,12 +198,10 @@ namespace cl::jit::regalloc
 
         void
         check_published_occurrences(const LiveRangeScan &scan,
-                                    const AssignedProblem &assigned_problem,
+                                    const PackedProblem &problem,
+                                    const RegisterAllocationResult &assigned,
                                     const OccurrenceAssignments &locations)
         {
-            const auto &problem = assigned_problem.problem;
-            const auto &state = assigned_problem.state;
-
             absl::flat_hash_map<Anchor, AllocationType> types;
             for(const LiveRange &range: scan.live_ranges)
                 for(const Occurrence &o: range.occurrences)
@@ -224,30 +223,42 @@ namespace cl::jit::regalloc
                 {
                     const Anchor anchor = bundle.occurrences[k].anchor;
                     EXPECT_EQ(types.at(anchor), bundle.type);
-                    const auto expected =
-                        state.slice_assignment(state.owning_slice({id, k}));
-                    ASSERT_TRUE(expected);
-                    EXPECT_EQ(locations.at(anchor), *expected);
+                    EXPECT_EQ(locations.at(anchor), assigned.location({id, k}));
                 }
             }
         }
 
-        void check_transfer_sequences(const ControlFlowGraph &graph,
-                                      RegisterTransferPlan &&plan)
+        PackedProblem check_and_pack(const AllocationTarget &target,
+                                     ScanResult scanned)
         {
-            const auto schedule = RegisterTransferSchedule::attach_transfers(
-                graph, std::move(plan));
+            order_connections_for_packing(scanned.scan);
+            check_round_trip(target, scanned);
+            return finalize(target, scanned.scan, pack(scanned.scan),
+                            scanned.frequencies);
+        }
+
+        void check_transfer_sequences(const ControlFlowGraph &graph,
+                                      const RegisterTransferSchedule &schedule)
+        {
+            const auto check = [](const TransferSequence &first,
+                                  const TransferSequence &second) {
+                for(const ParallelTransfer &phase: first)
+                    test::check_parallel_transfer(phase);
+                for(const ParallelTransfer &phase: second)
+                    test::check_parallel_transfer(phase);
+                verify_transfer_sequence(first, second);
+            };
             for(const Block *block: graph.blocks())
             {
                 auto entry = schedule.entry(block->id());
                 for(InstructionId id: block->instruction_ids())
                 {
-                    verify_transfer_sequence(entry, schedule.before(id));
+                    check(entry, schedule.before(id));
                     entry.clear();
                 }
                 const auto exit = schedule.exit(block->id());
                 for(const BlockEdge *edge: block->block_successor_edges())
-                    verify_transfer_sequence(exit, schedule.edge(edge->id()));
+                    check(exit, schedule.edge(edge->id()));
             }
         }
 
@@ -255,18 +266,15 @@ namespace cl::jit::regalloc
                               const AllocationConstraints &constraints,
                               const ScanResult &scanned)
         {
-            check_round_trip(constraints.target(), scanned);
-            const auto assigned_problem = assign_registers(graph, constraints);
-            ASSERT_TRUE(assigned_problem);
-            const auto &problem = assigned_problem.value().problem;
-            const auto &state = assigned_problem.value().state;
-            ASSERT_TRUE(state.pending.empty());
-            test::check_assignment(constraints.target(), problem, state);
-            auto publication = test::publish_and_check(problem, state);
-            check_published_occurrences(scanned.scan, assigned_problem.value(),
-                                        publication.occurrence_assignments);
-            check_transfer_sequences(graph,
-                                     std::move(publication.transfer_plan));
+            const auto &target = constraints.target();
+            const PackedProblem problem = check_and_pack(target, scanned);
+            const auto result = assign(target, problem, scanned.frequencies);
+            ASSERT_TRUE(result);
+            const RegisterAllocation published =
+                publish(graph, problem, *result, scanned.reference_map_sites);
+            check_published_occurrences(scanned.scan, problem, *result,
+                                        published.occurrence_assignments);
+            check_transfer_sequences(graph, published.transfer_schedule);
         }
     }  // namespace
 
@@ -1029,18 +1037,16 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(scanned);
             const auto &scan = scanned.value().scan;
             ASSERT_TRUE(check_scan(graph, constraints, scan));
-            check_round_trip(constraints.target(), scanned.value());
-
-            const auto assigned_problem = assign_registers(graph, constraints);
-            ASSERT_TRUE(assigned_problem);
-            const auto &problem = assigned_problem.value().problem;
-            const auto &state = assigned_problem.value().state;
-            ASSERT_TRUE(state.pending.empty());
-            test::check_assignment(constraints.target(), problem, state);
-
-            auto publication = test::publish_and_check(problem, state);
-            check_published_occurrences(scan, assigned_problem.value(),
-                                        publication.occurrence_assignments);
+            const auto &target = constraints.target();
+            const PackedProblem problem =
+                check_and_pack(target, scanned.value());
+            const auto result =
+                assign(target, problem, scanned.value().frequencies);
+            ASSERT_TRUE(result);
+            const auto &assigned = *result;
+            auto [locations, transfers] =
+                test::publish_and_check(problem, assigned);
+            check_published_occurrences(scan, problem, assigned, locations);
 
             // With no connections, the entire bundle belongs to this
             // definition.
@@ -1064,42 +1070,36 @@ namespace cl::jit::regalloc
             // when the same value must also survive the Late clobbers.
             for(OccurrenceIndex i = 0; i < bundle->occurrences.size(); ++i)
             {
-                const auto location =
-                    state.slice_assignment(state.owning_slice({id, i}));
-                ASSERT_TRUE(location);
-                EXPECT_TRUE(location->is_register());
+                EXPECT_TRUE(assigned.location({id, i}).is_register());
             }
-            for(SliceId slice: state.partition(id).slices)
+            for(SliceId slice: assigned.partition(id).slices)
             {
-                const auto &coverage = state.slice(slice).coverage;
+                const auto &coverage = assigned.coverage(slice);
                 if(coverage.start > p || coverage.stop <= p)
                     continue;
-                const auto location = state.slice_assignment(slice);
-                ASSERT_TRUE(location && location->is_stack());
-                const StackLocation slot = location->stack();
-                ASSERT_TRUE(state.spill_region.contains(type, slot));
-                const auto &bounds = state.slice(slice).bounds;
+                const PhysicalLocation location = assigned.location(slice);
+                ASSERT_TRUE(location.is_stack());
+                const StackLocation slot = location.stack();
+                ASSERT_EQ(StackLocationKind::SpillSlot, slot.kind());
+                const auto &bounds = assigned.bounds(slice);
                 ASSERT_TRUE(bounds.incoming && bounds.outgoing);
-                const auto &stores =
-                    publication.transfer_plan.splits.at(*bounds.incoming);
-                const auto &loads =
-                    publication.transfer_plan.splits.at(*bounds.outgoing);
+                const auto &stores = transfers.splits.at(*bounds.incoming);
+                const auto &loads = transfers.splits.at(*bounds.outgoing);
                 EXPECT_TRUE(std::ranges::any_of(stores, [&](const Transfer &t) {
-                    return t.type == type && t.destination == *location &&
+                    return t.type == type && t.destination == location &&
                            t.source.is_register();
                 }));
                 EXPECT_TRUE(std::ranges::any_of(loads, [&](const Transfer &t) {
-                    return t.type == type && t.source == *location &&
+                    return t.type == type && t.source == location &&
                            t.destination.is_register();
                 }));
                 EXPECT_LE(slot.byte_offset(), -8);
-                EXPECT_LE(
-                    -int64_t(slot.byte_offset()),
-                    int64_t(
-                        assigned_problem.value().managed_frame_spill_extent()) *
-                        int64_t(sizeof(Value)));
-                check_transfer_sequences(graph,
-                                         std::move(publication.transfer_plan));
+                EXPECT_LE(-int64_t(slot.byte_offset()),
+                          int64_t(assigned.managed_frame_spill_extent()) *
+                              int64_t(sizeof(Value)));
+                check_transfer_sequences(
+                    graph, RegisterTransferSchedule::attach_transfers(
+                               graph, std::move(transfers)));
                 return;
             }
             FAIL() << "Live value has no slice across the call clobbers";

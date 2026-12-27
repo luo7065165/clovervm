@@ -4,18 +4,19 @@
 #include "jit/reference_map.h"
 #include "jit/regalloc/problem.h"
 #include "jit/regalloc/reference_map_site.h"
+#include "jit/register_transfer_schedule.h"
 #include "jit/transfer_schedule.h"
 
 #include <absl/container/btree_map.h>
 #include <absl/container/flat_hash_map.h>
 
-#include <cstddef>
+#include <cstdint>
 #include <span>
 #include <vector>
 
 namespace cl::jit::regalloc
 {
-    struct AllocationState;
+    class RegisterAllocationResult;
     struct PackedProblem;
 
     using OccurrenceAssignments =
@@ -27,20 +28,30 @@ namespace cl::jit::regalloc
         absl::flat_hash_map<BlockEdgeId, ParallelTransfer> edges;
     };
 
-    struct RegisterAllocationPlan
+    // Owns its tables. All IDs refer to the original MachineSSA graph.
+    struct RegisterAllocation
     {
         OccurrenceAssignments occurrence_assignments;
-        RegisterTransferPlan transfer_plan;
+        RegisterTransferSchedule transfer_schedule;
         std::vector<ReferenceMap> reference_maps;
+        uint32_t managed_frame_spill_extent;  // Value slots below FP, including
+                                              // padding.
     };
 
-    // Requires a complete assignment and in-range sites ordered by Early
-    // position. The map count includes unused IDs. The publication owns its
-    // tables.
-    RegisterAllocationPlan publish(const PackedProblem &problem,
-                                   const AllocationState &state,
-                                   std::span<const ReferenceMapSite> sites,
-                                   size_t reference_map_count);
+    // Walk the slices once, filling the empty occurrence map and reference
+    // maps. Sites are ordered by Early position and index the supplied maps.
+    RegisterTransferPlan
+    publish_slices(const PackedProblem &problem,
+                   const RegisterAllocationResult &assigned,
+                   OccurrenceAssignments &locations,
+                   std::span<const ReferenceMapSite> sites = {},
+                   std::span<ReferenceMap> maps = {});
+
+    // Attach transfers using the unchanged MachineSSA graph used for scanning.
+    RegisterAllocation publish(const ControlFlowGraph &graph,
+                               const PackedProblem &problem,
+                               const RegisterAllocationResult &assigned,
+                               std::span<const ReferenceMapSite> sites);
 }  // namespace cl::jit::regalloc
 
 #endif  // CL_JIT_REGALLOC_OCCURRENCE_PUBLICATION_H
