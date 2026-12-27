@@ -1,4 +1,4 @@
-"""Lexical POSIX paths and read-only filesystem operations."""
+"""Lexical POSIX paths and filesystem operations."""
 
 __all__ = ["PurePosixPath", "Path"]
 
@@ -271,7 +271,7 @@ class PurePosixPath:
 
 
 class Path(PurePosixPath):
-    """A POSIX path with filesystem resolution and text reading."""
+    """A POSIX path with filesystem resolution and file I/O."""
 
     def resolve(self, strict=False):
         import os
@@ -289,6 +289,37 @@ class Path(PurePosixPath):
             return os.path.isfile(path)
         st = os.path._stat_or_none(os.lstat, path)
         return st is not None and stat.S_ISREG(st[stat.ST_MODE])
+
+    def read_bytes(self):
+        """Read the file in binary mode and close it."""
+        import io
+
+        raw = io.FileIO(str(self), "rb")
+        try:
+            return raw.readall()
+        finally:
+            raw.close()
+
+    def write_bytes(self, data):
+        """Write binary data, close the file, and return the byte count."""
+        import io
+
+        # Validate and snapshot mutable input before rendering or opening the path.
+        if isinstance(data, bytearray):
+            data = bytes(data)
+        elif not isinstance(data, bytes):
+            raise TypeError("write_bytes() requires bytes or bytearray")
+
+        raw = io.FileIO(str(self), "wb")
+        try:
+            writer = io.BufferedWriter(raw)
+        except BaseException:
+            raw.close()
+            raise
+        try:
+            return writer.write(data)
+        finally:
+            writer.close()
 
     def read_text(self, encoding=None, errors=None, newline=None):
         import io
