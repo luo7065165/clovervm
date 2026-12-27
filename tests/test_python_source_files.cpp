@@ -801,6 +801,7 @@ TEST(HeavyPythonSourceFiles,
          "tests/python/itertools_accumulate.py",
          "tests/python/itertools_batched.py",
          "tests/python/itertools_zip_longest.py",
+         "tests/python/itertools_groupby.py",
          "tests/python/itertools_product.py",
          "tests/python/itertools_combinatorial.py"})
     {
