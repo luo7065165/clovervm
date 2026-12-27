@@ -1,4 +1,4 @@
-"""Basic hierarchical logging to text streams."""
+"""Basic hierarchical logging to text streams and files."""
 
 import sys as _sys
 
@@ -15,7 +15,7 @@ NOTSET = 0
 BASIC_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
 __all__ = [
-    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "INFO",
+    "BASIC_FORMAT", "CRITICAL", "DEBUG", "ERROR", "FATAL", "FileHandler", "INFO",
     "NOTSET", "WARN", "WARNING", "Formatter", "Handler", "Logger",
     "StreamHandler", "basicConfig", "critical", "debug", "error",
     "getLogger", "info", "log", "root", "warn", "warning",
@@ -183,6 +183,82 @@ class StreamHandler(Handler):
         self.flush()
 
 
+class FileHandler(StreamHandler):
+    """Write log records to an owned UTF-8 file. Close the handler explicitly."""
+
+    def __init__(self, filename, mode="a", encoding=None, delay=False, errors=None):
+        import os
+
+        if not isinstance(filename, str):
+            raise TypeError("filename must be a string path")
+        self.baseFilename = os.path.abspath(filename)
+        if not isinstance(mode, str):
+            raise TypeError("mode must be a string")
+        self.mode = mode
+        self.encoding = "utf-8" if encoding is None else encoding
+        self.delay = delay
+        self.errors = errors
+        Handler.__init__(self)
+        if delay:
+            self.stream = None
+        else:
+            self._open_stream()
+
+    def _open(self):
+        import io
+
+        mode = self.mode
+        if not isinstance(mode, str):
+            raise TypeError("mode must be a string")
+        mode = str.__str__(mode)
+        if mode not in ("a", "w", "x"):
+            raise ValueError("FileHandler mode must be 'a', 'w', or 'x'")
+        # Reject malformed arguments before opening a potentially destructive mode.
+        for option in (self.encoding, self.errors):
+            if option is not None:
+                if not isinstance(option, str):
+                    raise TypeError("encoding and errors must be strings or None")
+                if str.__contains__(option, "\x00"):
+                    raise ValueError("embedded null character")
+        raw = io.FileIO(self.baseFilename, mode)
+        try:
+            buffer = io.BufferedWriter(raw)
+            return io.TextIOWrapper(buffer, self.encoding, self.errors)
+        except BaseException:
+            raw.close()
+            raise
+
+    def _open_stream(self):
+        stream = self._open()
+        try:
+            self.stream = stream
+        except BaseException:
+            stream.close()
+            raise
+
+    def emit(self, record):
+        if self.stream is None:
+            mode = self.mode
+            if self._closed and isinstance(mode, str) and str.__eq__(mode, "w"):
+                return
+            self._open_stream()
+        StreamHandler.emit(self, record)
+
+    def close(self):
+        stream = self.stream
+        try:
+            if stream is not None:
+                try:
+                    self.flush()
+                finally:
+                    try:
+                        self.stream = None
+                    finally:
+                        stream.close()
+        finally:
+            Handler.close(self)
+
+
 class _StderrHandler(StreamHandler):
     def __init__(self):
         Handler.__init__(self, WARNING)
@@ -321,13 +397,23 @@ def basicConfig(**kwargs):
             handler.close()
     if root.handlers:
         return
+    if "filename" in kwargs and "stream" in kwargs:
+        raise ValueError("'stream' and 'filename' should not be specified together")
+    filename = kwargs.pop("filename", None)
+    mode = kwargs.pop("filemode", "a")
+    encoding = kwargs.pop("encoding", None)
+    errors = kwargs.pop("errors", None)
     stream = kwargs.pop("stream", None)
     fmt = kwargs.pop("format", BASIC_FORMAT)
     level = kwargs.pop("level", None)
     if kwargs:
         raise ValueError("Unrecognised argument(s): " + ", ".join(kwargs))
-    handler = StreamHandler(stream)
-    handler.setFormatter(Formatter(fmt))
+    formatter = Formatter(fmt)
+    if filename:
+        handler = FileHandler(filename, mode, encoding, errors=errors)
+    else:
+        handler = StreamHandler(stream)
+    handler.setFormatter(formatter)
     root.addHandler(handler)
     if level is not None:
         root.setLevel(level)
