@@ -316,16 +316,56 @@ def _parse(parser, args, namespace, *, allow_extras):
     return namespace
 
 
+def _help_text_width():
+    import os
+
+    try:
+        columns = int(os.getenv("COLUMNS") or "0")
+    except ValueError:
+        columns = 0
+    if columns > 0:
+        return max(columns - 2, 11)
+    return 78
+
+
+def _format_help_text(text, prog, width):
+    if text is None:
+        return ""
+    if not isinstance(text, str):
+        raise TypeError("parser help text must be a string or None")
+    if "%(prog)" in text:
+        text = text % {"prog": prog}
+
+    # Collapse ASCII whitespace on the stored string, like the default formatter.
+    for character in "\t\n\r\v\f":
+        if str.find(text, character) != -1:
+            text = str.replace(text, character, " ")
+    words = []
+    for word in str.split(text, " "):
+        if word:
+            words.append(word)
+    text = " ".join(words).strip()
+    if not text:
+        return ""
+
+    import textwrap
+
+    return "\n" + textwrap.fill(text, width) + "\n"
+
+
 class ArgumentParser:
     """Parse command-line arguments into a namespace."""
 
-    def __init__(self, prog=None, *, add_help=True, exit_on_error=True, allow_abbrev=True):
+    def __init__(self, prog=None, *, description=None, epilog=None,
+                 add_help=True, exit_on_error=True, allow_abbrev=True):
         if prog is None:
             import posixpath
             prog = posixpath.basename(_sys.argv[0])
         if not isinstance(prog, str):
             raise TypeError("prog must be a string")
         self.prog = prog
+        self.description = description
+        self.epilog = epilog
         self.add_help = add_help
         self.exit_on_error = exit_on_error
         self.allow_abbrev = allow_abbrev
@@ -511,7 +551,7 @@ class ArgumentParser:
         return "usage: " + " ".join(parts) + "\n"
 
     def format_help(self):
-        """Return plain usage and argument descriptions."""
+        """Return plain usage, parser text, and argument descriptions."""
         option_rows = []
         positional_rows = []
         width = 0
@@ -537,6 +577,11 @@ class ArgumentParser:
         # Keep a long label from widening every help row.
         width = min(width, 24)
         lines = [self.format_usage()]
+        description = self.description
+        epilog = self.epilog
+        if description is not None or epilog is not None:
+            text_width = _help_text_width()
+            lines.append(_format_help_text(description, self.prog, text_width))
         for section in (("positional arguments", positional_rows),
                         ("options", option_rows)):
             heading = section[0]
@@ -550,6 +595,8 @@ class ArgumentParser:
                     if help_text:
                         line = line.ljust(width + 2) + "  " + str(help_text)
                     lines.append(line + "\n")
+        if epilog is not None:
+            lines.append(_format_help_text(epilog, self.prog, text_width))
         return "".join(lines)
 
     def _print_message(self, message, file):

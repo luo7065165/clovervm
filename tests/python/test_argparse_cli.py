@@ -27,6 +27,63 @@ def expect_exit(parser, args, code, stdout="", stderr="", *, known=False):
         sys.stderr = saved_stderr
 
 
+def test_parser_help_text():
+    parser = argparse.ArgumentParser(
+        "wire", add_help=False, description="\tA  tool.\n\nGo.\v",
+        epilog="%(prog)s: 5%%")
+    parser.add_argument("item", help="Input item.")
+    parser.add_argument("-q", action="store_true", help="Quiet mode.")
+    usage = "usage: wire [-q] item\n"
+    rows = ("\npositional arguments:\n"
+            + "  item  Input item.\n"
+            + "\noptions:\n"
+            + "  -q    Quiet mode.\n")
+    expected = usage + "\nA tool. Go.\n" + rows + "\nwire: 5%\n"
+    assert parser.format_usage() == usage
+    assert parser.format_help() == expected
+    out = StringIO()
+    parser.print_help(file=out)
+    assert out.getvalue() == expected
+    expect_exit(parser, [], 2,
+                stderr=usage + "wire: error: the following arguments are required: item\n")
+
+    assert parser.description == "\tA  tool.\n\nGo.\v"
+    assert parser.epilog == "%(prog)s: 5%%"
+    for text in (None, "", " \t\r\n\v\f ", "\u00a0\u2003"):
+        parser.description = text
+        parser.epilog = text
+        assert parser.format_help() == usage + rows
+
+    empty = argparse.ArgumentParser("wire", add_help=False)
+    assert empty.description is None
+    assert empty.epilog is None
+    assert empty.format_help() == "usage: wire\n"
+    empty.epilog = "  A\u00a0\u00a0B  "
+    assert empty.format_help() == "usage: wire\n\nA\u00a0\u00a0B\n"
+
+    class Description(str):
+        def replace(self, old, new):
+            raise AssertionError("help normalization called an overridden replace")
+
+        def split(self, separator):
+            raise AssertionError("help normalization called an overridden split")
+
+    empty.description = Description("A\ttool.")
+    empty.epilog = Description("In  use.")
+    assert empty.format_help() == "usage: wire\n\nA tool.\n\nIn use.\n"
+
+    empty.description = False
+    try:
+        empty.format_help()
+    except TypeError:
+        pass
+    else:
+        raise AssertionError("expected a TypeError for non-string description")
+
+
+test_parser_help_text()
+
+
 saved_argv = sys.argv
 try:
     sys.argv = ["/example/nested/tool.py", "first"]
