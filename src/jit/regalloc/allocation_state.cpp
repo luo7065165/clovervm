@@ -12,28 +12,6 @@
 
 namespace cl::jit::regalloc
 {
-    void PendingQueue::push(PendingEntry entry)
-    {
-        heap_.push_back(entry);
-        std::push_heap(heap_.begin(), heap_.end());
-    }
-
-    void PendingQueue::remove(SliceId id)
-    {
-        if(top() == id)
-        {
-            std::pop_heap(heap_.begin(), heap_.end());
-            heap_.pop_back();
-            return;
-        }
-
-        // Explicit fixture actions may select a slice out of allocation order.
-        const auto it = std::ranges::find(heap_, id, &PendingEntry::id);
-        assert(it != heap_.end());
-        heap_.erase(it);
-        std::make_heap(heap_.begin(), heap_.end());
-    }
-
     void ConflictMarks::begin_decision(size_t slice_count)
     {
         stamps.resize(slice_count, 0);
@@ -136,7 +114,6 @@ namespace cl::jit::regalloc
         const SliceId id(static_cast<uint32_t>(slices.size()));
         slices.push_back(std::move(slice));
         slice_assignments.push_back(std::nullopt);
-        enqueue(id);
         return id;
     }
 
@@ -146,7 +123,6 @@ namespace cl::jit::regalloc
     {
         AllocationState state(spill_boundary);
         const size_t count = problem.bundles.size();
-        state.pending.reserve(count);
         state.slices.reserve(count);
         state.slice_assignments.reserve(count);
         state.bundle_partitions.resize(count);

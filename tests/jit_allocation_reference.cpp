@@ -79,29 +79,6 @@ namespace cl::jit::regalloc::test
             return {AllocationGroup::Normal, length};
         }
 
-        void check_pending(PendingQueue actual,
-                           std::vector<PendingEntry> &expected)
-        {
-            std::ranges::sort(
-                expected, [](const PendingEntry &a, const PendingEntry &b) {
-                    const auto &x = a.allocation_priority;
-                    const auto &y = b.allocation_priority;
-                    if(x.group != y.group)
-                        return x.group == AllocationGroup::Fixed ||
-                               y.group == AllocationGroup::Deferred;
-                    if(x.coverage != y.coverage)
-                        return x.coverage > y.coverage;
-                    return a.id < b.id;
-                });
-            ASSERT_EQ(expected.size(), actual.size());
-            for(const PendingEntry &entry: expected)
-            {
-                ASSERT_EQ(entry.id, actual.top());
-                actual.remove(actual.top());
-            }
-            EXPECT_TRUE(actual.empty());
-        }
-
         // Read each requirement independently of the cached slice summary.
         void check_location(const AllocationTarget &target,
                             const Bundle &bundle, const SliceBounds &bounds,
@@ -185,7 +162,6 @@ namespace cl::jit::regalloc::test
         ASSERT_EQ(problem.bundles.size(), state.bundle_partitions.size());
         ASSERT_EQ(state.slices.size(), state.slice_assignments.size());
         std::vector<bool> active(state.slices.size());
-        std::vector<PendingEntry> pending;
         absl::flat_hash_map<PhysicalLocation, Occupancy> expected;
         // Check empty locations too, including cells left behind by eviction.
         for(RegisterClass cls: {RegisterClass::GPR, RegisterClass::SIMD})
@@ -268,10 +244,7 @@ namespace cl::jit::regalloc::test
                 EXPECT_EQ(allocation_priority, slice.allocation_priority);
                 const auto location = state.slice_assignment(id);
                 if(!location)
-                {
-                    pending.push_back({id, allocation_priority});
                     continue;
-                }
                 check_location(target, bundle, slice.bounds, state.spill_region,
                                *location);
                 auto it = expected.find(*location);
@@ -299,6 +272,5 @@ namespace cl::jit::regalloc::test
             }
             EXPECT_EQ(entries, state.occupancy.lookup(location));
         }
-        check_pending(state.pending, pending);
     }
 }  // namespace cl::jit::regalloc::test

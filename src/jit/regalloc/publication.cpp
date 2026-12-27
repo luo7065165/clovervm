@@ -60,7 +60,6 @@ namespace cl::jit::regalloc
                                    std::span<const ReferenceMapSite> sites,
                                    size_t reference_map_count)
     {
-        assert(state.pending.empty());
         assert(std::ranges::is_sorted(sites, {}, &ReferenceMapSite::position));
         size_t count = 0;
         for(const Bundle &bundle: problem.bundles)

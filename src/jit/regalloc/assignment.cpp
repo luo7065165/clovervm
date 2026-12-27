@@ -5,12 +5,29 @@
 #include "jit/regalloc/split_strategy.h"
 
 #include <cassert>
+#include <queue>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace cl::jit::regalloc
 {
     namespace
     {
+        struct PendingEntry
+        {
+            SliceId id;
+            AllocationPriority allocation_priority;
+
+            // The smallest ID wins a tie, independently of insertion order.
+            friend bool operator<(const PendingEntry &a, const PendingEntry &b)
+            {
+                if(a.allocation_priority != b.allocation_priority)
+                    return a.allocation_priority < b.allocation_priority;
+                return a.id > b.id;
+            }
+        };
+
         struct EvictAndPlace
         {
             PhysicalLocation location;
@@ -65,11 +82,25 @@ namespace cl::jit::regalloc
                             std::span<const Frequency> frequencies,
                             AllocationState &state)
     {
+        std::vector<PendingEntry> initial;
+        initial.reserve(state.bundle_partitions.size());
+        for(const BundlePartition &partition: state.bundle_partitions)
+            for(SliceId id: partition.slices)
+                if(!state.slice_assignment(id))
+                    initial.push_back(
+                        {id, state.slice(id).allocation_priority});
+        std::priority_queue<PendingEntry> pending({}, std::move(initial));
+        const auto enqueue = [&](SliceId id) {
+            assert(!state.slice_assignment(id));
+            pending.push({id, state.slice(id).allocation_priority});
+        };
+
         PlacementSearch search;
         uint64_t rotation = 0;
-        while(!state.pending.empty())
+        while(!pending.empty())
         {
-            const SliceId id = state.pending.top();
+            const SliceId id = pending.top().id;
+            pending.pop();
             const AssignmentDecision decision = choose_step(
                 target, problem, frequencies, state, id, rotation++, search);
             // No borrowed slice or occupancy iterator survives into mutation.
@@ -78,9 +109,17 @@ namespace cl::jit::regalloc
             if(const auto *free = std::get_if<FreePlacement>(&decision))
                 place(state, problem, id, *free);
             else if(const auto *evict = std::get_if<EvictAndPlace>(&decision))
-                place(state, problem, id, evict->location);
+            {
+                for(SliceId victim: place(state, problem, id, evict->location))
+                    enqueue(victim);
+            }
             else if(const auto *cut = std::get_if<Cut>(&decision))
-                split(target, problem, state, id, *cut);
+            {
+                const auto [left, right] =
+                    split(target, problem, state, id, *cut);
+                enqueue(left);
+                enqueue(right);
+            }
             else if(std::holds_alternative<FreshSpill>(decision))
             {
                 const AllocationType type =

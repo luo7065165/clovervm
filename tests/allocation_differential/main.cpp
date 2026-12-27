@@ -278,6 +278,7 @@ namespace
         for(const auto &action: problem.actions)
             accepted.push_back(apply_action(problem, state, action));
 
+        bool complete = true;
         UsedSpills used;
         Json bundle_partitions = Json::array();
         for(size_t index = 0; index < count; ++index)
@@ -289,9 +290,12 @@ namespace
                 const Slice &slice = state.slices.at(sid.value());
                 if(slice.bundle != id)
                     throw std::logic_error("slice belongs to another bundle");
-                slices.push_back(inspect_slice(
-                    problem, state.spill_region, packed.bundle(id), slice,
-                    state.slice_assignment(sid), used));
+                const auto location = state.slice_assignment(sid);
+                if(!location)
+                    complete = false;
+                slices.push_back(inspect_slice(problem, state.spill_region,
+                                               packed.bundle(id), slice,
+                                               location, used));
             }
             bundle_partitions.push_back(std::move(slices));
         }
@@ -299,7 +303,7 @@ namespace
                        {"accepted", std::move(accepted)},
                        {"assignment", std::move(bundle_partitions)},
                        {"bundles", std::move(bundles)}};
-        if(state.pending.empty())
+        if(complete)
             report_publication(report, problem, state, used);
         return report;
     }

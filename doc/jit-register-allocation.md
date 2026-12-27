@@ -1920,21 +1920,25 @@ Each entry in the pending binary heap caches that priority alongside the
 slice ID. The smallest ID wins ties within a group after comparing coverage
 in the normal group. Heap comparisons need no access to the slice vector.
 
-Every active unassigned slice appears exactly once in the queue between
-decisions. Selection peeks at the root. Placement removes the selected
-slice and splitting replaces it with both children. Eviction requeues
-each victim once. Explicit fixture actions may select a different slice,
-in which case removal uses a linear search and rebuilds the heap.
+The strategy owns the queue for the duration of `assign()`. It builds the
+heap from active unassigned slices and pops one slice per decision. After a split
+it enqueues both children. After an eviction it enqueues each victim returned
+by `place()`. Between decisions the heap contains every active unassigned
+slice exactly once.
+
+An empty heap ends the production loop. Explicit fixture actions call
+the same mechanisms without a heap. The differential runner publishes
+only if every active slice in the report has a location.
 
 ### Choosing a step
 
 The [C++ assignment loop](../src/jit/regalloc/assignment.cpp) chooses a
-step for the head of the pending queue. Selection updates only search
+step for the selected slice. Selection updates only search
 scratch and conflict marks. The decision holds no references to slices or
 occupancy. Discard the saved probes before applying any decision. A
 `FreshSpill` decision grows the frame only during application. If its
 offset cannot be represented, report `FrameOverflow` and leave the slice
-pending. A blocked slice also remains pending.
+unassigned. A blocked slice also remains unassigned.
 
 Check the [requirement summary](#slice-location-requirements) first.
 `Incompatible` admits no placement. Go directly to a
@@ -2121,7 +2125,7 @@ these costs without changing any assignments.
 
 ### Choosing a split point
 
-Both kinds of split return two unassigned children to the queue. The
+Both kinds of split return two unassigned children to the strategy. The
 [cut rules](#linear-splits) determine which combinations of occurrence
 index and transfer point are legal.
 
@@ -2299,8 +2303,8 @@ Only the chosen [assignment step](#assignment-steps) changes the partition
 or its locations.
 
 The assigner borrows `PackedProblem` by const reference.
-[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns the pending
-queue, spill region, occupancy tables, conflict marks, scratch storage and
+[`AllocationState`](../src/jit/regalloc/allocation_state.h) owns the spill
+region, occupancy tables, conflict marks, scratch storage and
 three indexed vectors. Typed IDs connect the state to the packed problem
 without storing pointers into either object's vectors.
 
@@ -2314,8 +2318,7 @@ without storing pointers into either object's vectors.
 creates one unassigned slice per bundle, including bundles with incompatible
 requirements. It covers all occurrences and has no split points. Each
 partition stores its first ID inline. `add_slice` appends a slice and an
-empty assignment together and enqueues the new slice. The caller updates
-the partition. IDs survive
+empty assignment together. The caller updates the partition. IDs survive
 vector growth, so callers can reacquire references after adding slices.
 
 Placement and eviction change the assignment without changing the slice.
@@ -2584,17 +2587,15 @@ prefix into scratch storage and merge the remaining entries with the
 slice's clipped intervals.
 
 When evicting, `Place` combines eviction and insertion in one filtered merge.
-Remove the selected slice from the pending queue first. A victim with
-lower eviction priority can have higher allocation priority and would
-otherwise displace the selected slice from the heap root.
 Merge the location's occupancy vector and the selected slice's clipped
 intervals in start order into a reusable scratch vector owned by the
 assignment. Skip every entry whose owner carries the
 [current generation](#tracking-conflicting-slices).
 On the first such entry for each victim, clear its assigned location
-and requeue it. Leave its stamp intact. Later entries for the same victim
-still get skipped, but the absent location prevents a second enqueue.
-This removes even intervals outside the selected slice's coverage.
+and append its ID to the returned `EvictedSlices` vector. The first four
+IDs fit inline. Leave the stamp intact so later intervals of the same
+victim are skipped too, even outside the selected slice's coverage.
+The cleared location prevents recording the victim twice.
 
 The probe has identified every conflicting owner, so the surviving
 intervals and the new intervals are disjoint. Swap the completed vector

@@ -16,8 +16,8 @@ namespace cl::jit::regalloc
         FrameOverflow
     };
 
-    // Start with the initial state for this finalized problem. On failure
-    // the unsuccessful slice remains at the head of the pending queue.
+    // Assign the remaining active slices of this finalized problem. On failure
+    // the unsuccessful slice remains unassigned.
     [[nodiscard]] AssignmentStatus
     assign(const AllocationTarget &target, const PackedProblem &problem,
            std::span<const Frequency> frequencies, AllocationState &state);

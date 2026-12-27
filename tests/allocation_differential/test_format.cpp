@@ -131,8 +131,6 @@ namespace cl::jit::regalloc::differential
             auto state = initial_allocation_state(p.target, problem, 0);
             ASSERT_EQ(expected,
                       assign(p.target, problem, p.frequencies, state));
-            EXPECT_EQ(expected == AssignmentStatus::Complete,
-                      state.pending.empty());
             test::check_assignment(p.target, problem, state);
         }
     }  // namespace

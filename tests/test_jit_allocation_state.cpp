@@ -52,13 +52,12 @@ namespace cl::jit::regalloc
         const AllocationState state =
             initial_allocation_state(test::target, {}, -48);
         EXPECT_EQ(-48, state.spill_region.boundary());
-        EXPECT_TRUE(state.pending.empty());
         EXPECT_TRUE(state.slices.empty());
         EXPECT_TRUE(state.slice_assignments.empty());
         EXPECT_TRUE(state.bundle_partitions.empty());
     }
 
-    TEST(JitAllocationState, SelectsFixedThenLongestCoverageExcludingGaps)
+    TEST(JitAllocationState, ComputesPrioritiesForInitialSlicesAndSplitChildren)
     {
         using enum AllocationGroup;
         const PackedProblem problem = pack_example();
@@ -76,26 +75,13 @@ namespace cl::jit::regalloc
         EXPECT_GT(state.slice(hot).eviction_priority,
                   state.slice(parent).eviction_priority);
         test::check_assignment(test::target, problem, state);
-        ASSERT_EQ(3u, state.pending.size());
-        EXPECT_EQ(fixed, state.pending.top());
-        auto copy = state.pending;
-        copy.remove(fixed);
-        EXPECT_EQ(parent, copy.top());
-        copy.remove(parent);
-        EXPECT_EQ(hot, copy.top());
 
-        // An explicit action splits a non-root slice. Its newly isolated
-        // fixed definition takes precedence over both normal slices.
         const auto [left, right] =
             split(test::target, problem, state, parent, {2, std::nullopt});
         test::check_assignment(test::target, problem, state);
-        ASSERT_EQ(4u, state.pending.size());
-        for(SliceId id: {fixed, right, left, hot})
-        {
-            EXPECT_EQ(id, state.pending.top());
-            state.pending.remove(id);
-        }
-        EXPECT_TRUE(state.pending.empty());
+        EXPECT_EQ(Fixed, state.slice(right).allocation_priority.group);
+        EXPECT_GT(state.slice(left).allocation_priority,
+                  state.slice(hot).allocation_priority);
     }
 
     TEST(JitAllocationState, OnlyDefersSpillableSlicesWithZeroBenefit)
@@ -132,26 +118,6 @@ namespace cl::jit::regalloc
         EXPECT_EQ(0u, state.slice(SliceId(2)).eviction_priority.weight);
         EXPECT_EQ(Normal, state.slice(SliceId(2)).allocation_priority.group);
         EXPECT_EQ(Fixed, state.slice(SliceId(3)).allocation_priority.group);
-        for(SliceId id: {SliceId(3), SliceId(2), SliceId(1), SliceId(0)})
-        {
-            EXPECT_EQ(id, state.pending.top());
-            state.pending.remove(id);
-        }
-        EXPECT_TRUE(state.pending.empty());
-    }
-
-    TEST(JitAllocationState, PendingTiesUseSmallestIdEvenAfterRequeue)
-    {
-        PendingQueue queue;
-        const AllocationPriority allocation_priority{AllocationGroup::Normal,
-                                                     4};
-        for(SliceId id: {SliceId(2), SliceId(0), SliceId(1)})
-            queue.push({id, allocation_priority});
-        EXPECT_EQ(SliceId(0), queue.top());
-        queue.remove(SliceId(0));
-        EXPECT_EQ(SliceId(1), queue.top());
-        queue.push({SliceId(0), allocation_priority});
-        EXPECT_EQ(SliceId(0), queue.top());
     }
 
     TEST(JitAllocationState, OccupancyUsesRegisterClassAndNumber)
@@ -491,8 +457,6 @@ namespace cl::jit::regalloc
                                        {0, 1, std::nullopt, std::nullopt}));
         const PhysicalLocation x0 = PhysicalLocation::reg(test::gprs[0]);
         const PhysicalLocation x1 = PhysicalLocation::reg(test::gprs[1]);
-        for(SliceId id: {a, b, c})
-            state.pending.remove(id);
         state.slice_assignments = {x0, x0, x1};
         state.occupancy.get_or_create(x0) = {{{1, 4}, a}, {{13, 14}, b}};
         state.occupancy.get_or_create(x1) = {{{17, 18}, c}};
@@ -581,7 +545,6 @@ namespace cl::jit::regalloc
         const SliceId first = state.add_slice(
             make_slice(test::target, problem, id, {0, 1, std::nullopt, 2}));
         const PhysicalLocation x0 = PhysicalLocation::reg(test::gprs[0]);
-        state.pending.remove(first);
         state.slice_assignments[first.value()] = x0;
         const size_t slice_capacity = state.slices.capacity();
         const size_t assignment_capacity = state.slice_assignments.capacity();

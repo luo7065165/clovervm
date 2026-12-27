@@ -260,7 +260,6 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(assigned_problem);
             const auto &problem = assigned_problem.value().problem;
             const auto &state = assigned_problem.value().state;
-            ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
             auto publication = test::publish_and_check(problem, state);
             check_published_occurrences(scanned.scan, assigned_problem.value(),
@@ -1035,7 +1034,6 @@ namespace cl::jit::regalloc
             ASSERT_TRUE(assigned_problem);
             const auto &problem = assigned_problem.value().problem;
             const auto &state = assigned_problem.value().state;
-            ASSERT_TRUE(state.pending.empty());
             test::check_assignment(constraints.target(), problem, state);
 
             auto publication = test::publish_and_check(problem, state);

@@ -39,7 +39,6 @@ namespace cl::jit::regalloc
         const PackedProblem problem{};
         auto state = initial_allocation_state(test::target, problem, 0);
         EXPECT_EQ(Complete, assign(test::target, problem, uniform, state));
-        EXPECT_TRUE(state.pending.empty());
         test::check_assignment(test::target, problem, state);
     }
 
@@ -53,7 +52,6 @@ namespace cl::jit::regalloc
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
-        EXPECT_TRUE(state.pending.empty());
         EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
         EXPECT_EQ(x1, state.slice_assignment(SliceId(1)));
         EXPECT_EQ(x0, state.slice_assignment(SliceId(2)));
@@ -79,7 +77,6 @@ namespace cl::jit::regalloc
         EXPECT_EQ(x0, state.slice_assignment(ids[0]));
         EXPECT_EQ(x1, state.slice_assignment(ids[1]));
         EXPECT_EQ(x0, state.slice_assignment(ids[2]));
-        EXPECT_TRUE(state.pending.empty());
         test::check_assignment(test::target, problem, state);
     }
 
@@ -100,7 +97,6 @@ namespace cl::jit::regalloc
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(Complete, assign(test::target, problem, uniform, state));
-        ASSERT_TRUE(state.pending.empty());
         EXPECT_GT(state.conflict_marks.generation, 0u);
         const auto reg = PhysicalLocation::reg(test::simds[0]);
         EXPECT_EQ(reg, state.slice_assignment(SliceId(1)));
@@ -156,12 +152,12 @@ namespace cl::jit::regalloc
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, 0);
         ASSERT_EQ(Blocked, assign(test::target, problem, uniform, state));
-        ASSERT_EQ(1u, state.pending.size());
-        EXPECT_EQ(SliceId(1), state.pending.top());
+        EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
+        EXPECT_FALSE(state.slice_assignment(SliceId(1)));
         test::check_assignment(test::target, problem, state);
     }
 
-    TEST(JitAssignment, FrameOverflowLeavesFailedSlicePending)
+    TEST(JitAssignment, FrameOverflowLeavesFailedSliceUnassigned)
     {
         const LiveRangeScan scan{
             {definition(0, 1, LocationRequirement::fixed(x0)),
@@ -172,8 +168,9 @@ namespace cl::jit::regalloc
         const auto problem = finalize(test::target, scan, pack(scan), uniform);
         auto state = initial_allocation_state(test::target, problem, INT32_MIN);
         ASSERT_EQ(FrameOverflow, assign(test::target, problem, uniform, state));
-        ASSERT_EQ(1u, state.pending.size());
-        EXPECT_EQ(SliceId(2), state.pending.top());
+        EXPECT_EQ(x0, state.slice_assignment(SliceId(0)));
+        EXPECT_EQ(x1, state.slice_assignment(SliceId(1)));
+        EXPECT_FALSE(state.slice_assignment(SliceId(2)));
         EXPECT_EQ(INT32_MIN, state.spill_region.boundary());
         EXPECT_EQ(0u, state.spill_region.count(GPR64Raw));
         test::check_assignment(test::target, problem, state);
@@ -341,7 +338,6 @@ namespace cl::jit::regalloc
             auto state = initial_allocation_state(test::target, problem, 0);
             ASSERT_EQ(Complete,
                       assign(test::target, problem, frequencies, state));
-            ASSERT_TRUE(state.pending.empty());
             ASSERT_NO_FATAL_FAILURE(
                 test::check_assignment(test::target, problem, state));
             test::publish_and_check(problem, state);
