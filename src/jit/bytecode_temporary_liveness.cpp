@@ -12,18 +12,11 @@ namespace cl::jit
 {
     namespace
     {
-        uint32_t instruction_count(const BytecodeBlock &block)
-        {
-            BytecodeInstructionRange instructions = block.instructions();
-            return instructions.end().instruction_index() -
-                   instructions.begin().instruction_index();
-        }
-
         uint32_t largest_block_size(const BytecodeDecoder &decoder)
         {
             uint32_t largest = 0;
             for(const BytecodeBlock &block: decoder.blocks())
-                largest = std::max(largest, instruction_count(block));
+                largest = std::max(largest, block.instructions().size());
             return largest;
         }
 
@@ -167,7 +160,7 @@ namespace cl::jit
         BitSetView live = scratch_[0];
         union_successors(block, live);
         std::span<const ProtectedSpan> spans = block.protected_spans();
-        prepared_instruction_count_ = instruction_count(block);
+        prepared_instruction_count_ = block.instructions().size();
         uint32_t index = prepared_instruction_count_;
         for(const BytecodeInstruction &instruction:
             std::views::reverse(block.instructions()))

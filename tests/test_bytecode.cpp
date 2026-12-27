@@ -377,9 +377,7 @@ TEST(BytecodeDecoder, exposes_entry_and_exception_handler_blocks)
     std::span<const ProtectedSpan> spans = protected_block.protected_spans();
     ASSERT_EQ(1u, spans.size());
     EXPECT_EQ(handler.id(), spans.front().handler_block_id);
-    BytecodeInstructionRange instructions = protected_block.instructions();
-    EXPECT_EQ(instructions.end().instruction_index() -
-                  instructions.begin().instruction_index(),
+    EXPECT_EQ(protected_block.instructions().size(),
               spans.front().end_instruction);
     ASSERT_EQ(1, handler.successors().size());
     EXPECT_EQ(find_block(decoder, 19).id(), handler.successors()[0]);
@@ -471,13 +469,12 @@ TEST(BytecodeDecoder, protected_spans_follow_exception_table_priority)
     {
         BytecodeInstructionRange instructions = block.instructions();
         uint32_t first = instructions.begin().instruction_index();
-        uint32_t end = instructions.end().instruction_index() - first;
         uint32_t previous_end = 0;
         for(const ProtectedSpan &span: block.protected_spans())
         {
             EXPECT_LE(previous_end, span.first_instruction);
             EXPECT_LT(span.first_instruction, span.end_instruction);
-            EXPECT_LE(span.end_instruction, end);
+            EXPECT_LE(span.end_instruction, instructions.size());
             previous_end = span.end_instruction;
         }
         for(BytecodeInstructionIterator it = instructions.begin();
@@ -583,6 +580,7 @@ TEST(BytecodeDecoder, iterates_each_block_in_both_directions)
         }
         ASSERT_FALSE(expected.empty());
         const auto instructions = block.instructions();
+        EXPECT_EQ(expected.size(), instructions.size());
         auto it = instructions.begin();
         for(uint32_t pc: expected)
         {
