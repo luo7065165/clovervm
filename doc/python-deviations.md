@@ -469,6 +469,24 @@ and exact refcount-sensitive finalization timing, subclass fidelity, signature
 metadata, copy, pickle, and repr fidelity are excluded. Managed argument-error
 wording differs; no native layout or iterator protocol changes are included.
 
+### Groupby shares a managed source with its child iterators
+
+`itertools.groupby(iterable, key=None)` acquires the source at construction and
+pulls items on demand. A parent advance invalidates the current group and skips
+its unread items. A boundary item and its key stay buffered for the next group.
+Key errors consume the item. Equality and truth-testing errors preserve the
+candidate, so a retry compares it again. Exhaustion of the source raises
+`StopIteration` without its payload and permits a later advance to retry the
+source, matching CPython 3.14.10.
+
+Reentrant advancement of the same grouping from a source, key, or equality
+callback raises `RuntimeError`. Separate groupings can be nested over child
+iterators. Construction uses the existing iterator and call protocols, including
+the current limits on iterable validation and sequence-only fallback.
+Explicit reinitialization with valid arguments leaves the iterator state intact.
+Argument-error wording, subclass and private child type fidelity, exact
+finalization timing, repr, copy, and pickle remain outside this slice.
+
 ### Combinatorial itertools use managed snapshots and index state
 
 `itertools.combinations`, `combinations_with_replacement`, and `permutations`

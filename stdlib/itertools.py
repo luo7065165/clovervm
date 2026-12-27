@@ -2,7 +2,8 @@
 
 The supported subset provides chain, repeat, islice, starmap, compress,
 filterfalse, takewhile, dropwhile, pairwise, cycle, count, accumulate, batched,
-zip_longest, product, combinations, combinations_with_replacement, and permutations.
+zip_longest, groupby, product, combinations, combinations_with_replacement, and
+permutations.
 Integer bounds use operator.index's builtin-int/bool support; custom __index__
 is not supported yet. Limits match the VM's current signed 64-bit platforms.
 count accepts builtin ints/bools/floats and their subclasses, not arbitrary numeric objects.
@@ -18,6 +19,8 @@ batched builds batches incrementally rather than preallocating n tuple slots;
 CPython's eager allocation failures and their timing are not reproduced.
 zip_longest keeps final exhaustion sticky across input reentry, rather than
 reproducing CPython 3.14.5's unsafe reentrant exhaustion and counter underflow.
+groupby shares one input iterator with its groups and buffers one item and key.
+Advancement of the same grouping from a callback raises RuntimeError.
 product eagerly snapshots input pools, retains them after exhaustion, and shares
 those snapshots across repeated dimensions. It does not cache result tuples or
 reproduce CPython's allocation-failure timing.
@@ -35,7 +38,8 @@ from operator import index as _index
 __all__ = (
     "chain", "repeat", "islice", "starmap",
     "compress", "filterfalse", "takewhile", "dropwhile",
-    "pairwise", "cycle", "count", "accumulate", "batched", "zip_longest", "product",
+    "pairwise", "cycle", "count", "accumulate", "batched", "zip_longest",
+    "groupby", "product",
     "combinations", "combinations_with_replacement", "permutations",
 )
 
@@ -438,6 +442,98 @@ class cycle:
             index = 0
         self._index = index
         return item
+
+
+class groupby:
+    """Yield consecutive keys paired with iterators over their groups."""
+
+    def __init__(self, /, iterable, key=None):
+        if hasattr(self, "_iterator"):
+            return
+        source = _iter(iterable)
+        self._key_function = key
+        self._item = None
+        self._key = None
+        self._has_item = False
+        # A one-element tuple holds the target key and identifies its group.
+        self._target = None
+        self._group_active = False
+        self._running = False
+        self._iterator = source
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self._begin_advance()
+        try:
+            # Even a failed parent advance makes the old child stale.
+            self._group_active = False
+            while not self._has_item or (
+                    self._target is not None and self._matches_target()):
+                if not self._pull():
+                    raise StopIteration
+            key = self._key
+            target = (key,)
+            child = _GroupByGroup(self, target)
+            self._target = target
+            self._group_active = True
+            return (key, child)
+        finally:
+            self._running = False
+
+    def _begin_advance(self):
+        if self._running:
+            raise RuntimeError("groupby is already advancing")
+        self._running = True
+
+    def _pull(self):
+        try:
+            item = _next(self._iterator)
+        except StopIteration:
+            # Only source exhaustion is normalized. The source may resume.
+            return False
+        function = self._key_function
+        key = item if function is None else function(item)
+        self._item = item
+        self._key = key
+        self._has_item = True
+        return True
+
+    def _matches_target(self):
+        target_key = self._target[0]
+        key = self._key
+        # Identity matches without calling user equality, even for NaNs.
+        return target_key is key or target_key == key
+
+    def _next_in_group(self, target):
+        if not self._group_active or target is not self._target:
+            raise StopIteration
+        self._begin_advance()
+        try:
+            if not self._has_item and not self._pull():
+                raise StopIteration
+            if not self._matches_target():
+                raise StopIteration
+            item = self._item
+            self._item = None
+            self._key = None
+            self._has_item = False
+            return item
+        finally:
+            self._running = False
+
+
+class _GroupByGroup:
+    def __init__(self, parent, target):
+        self._parent = parent
+        self._target = target
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return self._parent._next_in_group(self._target)
 
 
 class repeat:
