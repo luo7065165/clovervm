@@ -829,6 +829,15 @@ TEST(HeavyPythonSourceFiles, IOBaseSurvivesEverySafepointReclamation)
     }
 }
 
+TEST(HeavyPythonSourceFiles, BytesIOSurvivesEverySafepointReclamation)
+{
+    std::wstring source = read_source_file("tests/python/test_bytesio.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, RawIOReadsSurviveEverySafepointReclamation)
 {
     for(const char *path:
