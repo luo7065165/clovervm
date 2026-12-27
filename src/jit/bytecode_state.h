@@ -95,6 +95,24 @@ namespace cl::jit
             return position_for_frame_offset(location.frame_offset);
         }
 
+        bool is_temporary(BytecodeValueLocation location) const
+        {
+            return location.is_stack_slot() &&
+                   location.frame_offset >= lowest_frame_offset_ &&
+                   location.frame_offset < -int32_t(n_locals_);
+        }
+
+        uint32_t temporary_index(BytecodeValueLocation location) const
+        {
+            assert(is_temporary(location));
+            return uint32_t(-1 - location.frame_offset) - n_locals_;
+        }
+
+        size_t first_temporary_position() const
+        {
+            return size() - n_temporaries_;
+        }
+
         uint32_t n_parameters() const { return n_parameters_; }
         uint32_t n_locals() const { return n_locals_; }
         uint32_t n_temporaries() const { return n_temporaries_; }

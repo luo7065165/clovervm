@@ -884,7 +884,8 @@ namespace cl::jit
         std::span<const ProgramValueRef> values = state_tracker_.values(state);
         std::vector<ProgramValueRef> captured(values.begin(), values.end());
         uint32_t count = state_tracker_.n_temporaries();
-        size_t first_temporary = captured.size() - count;
+        size_t first_temporary =
+            state_tracker_.order().first_temporary_position();
         for(uint32_t i = 0; i < count; ++i)
         {
             if(liveness_.live_before(instruction_index_, i))

@@ -71,6 +71,8 @@ namespace cl
     class BytecodeInstructionRange
     {
     public:
+        uint32_t size() const { return end_instruction_ - first_instruction_; }
+
         BytecodeInstructionIterator begin() const
         {
             return {decoder_, first_instruction_, first_instruction_,
