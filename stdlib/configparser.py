@@ -410,6 +410,37 @@ class RawConfigParser:
                 message = "".join(("Cannot write key ", str(key), "; contains delimiter ", delimiter))
                 raise InvalidWriteError(message)
 
+    def read(self, filenames, encoding=None):
+        """Read POSIX INI files in order and return the successfully read paths."""
+        from io import BufferedReader, FileIO, TextIOWrapper
+        from pathlib import PurePosixPath
+
+        if isinstance(filenames, (str, PurePosixPath)):
+            filenames = (filenames,)
+        read_ok = []
+        for filename in filenames:
+            if encoding is not None:
+                if not isinstance(encoding, str):
+                    raise TypeError("encoding must be str or None")
+                if str.__contains__(encoding, "\x00"):
+                    raise ValueError("embedded null character")
+            if isinstance(filename, PurePosixPath):
+                path = str(filename)
+            elif isinstance(filename, str):
+                path = filename
+            else:
+                raise TypeError("filename must be a string or POSIX path")
+
+            try:
+                # Keep the raw stream guarded while constructing the text stream.
+                with FileIO(path, "rb") as raw:
+                    with TextIOWrapper(BufferedReader(raw), encoding=encoding) as stream:
+                        self.read_file(stream, source=filename)
+            except OSError:
+                continue
+            read_ok.append(path)
+        return read_ok
+
     def read_string(self, string, source="<string>"):
         """Read an INI string, preserving LF and CRLF in diagnostics."""
         self.read_file(_StringLines(string), source)
