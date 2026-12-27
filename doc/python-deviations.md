@@ -848,11 +848,13 @@ platform boundaries.
 ### Open supports one-way POSIX streams
 
 `io.open` and `builtins.open` expose the same managed function. It accepts
-UTF-8-encodable string paths and exactly one of `r`, `w`, `a`, or `x`, with
+UTF-8-encodable string paths and objects whose `__fspath__` returns such a
+string. Argument conversion for mode, buffering, text options, and closefd
+precedes path conversion. Opening supports one of `r`, `w`, `a`, or `x`, with
 optional `b` or `t` before or after the access letter. Paths require truthy
 `closefd`. The factory rejects surrogate code points. Filesystem
 surrogateescape is outside this subset.
-Descriptors, bytes and path-like objects, custom openers, and update modes
+Descriptors, bytes paths, custom openers, and update modes
 are outside the factory's supported surface.
 
 Binary streams accept zero buffering for raw I/O. Explicit sizes above one

@@ -65,7 +65,7 @@ def _open_mode(mode):
 
 def open(file, mode='r', buffering=-1, encoding=None, errors=None, newline=None,
          closefd=True, opener=None):
-    """Open a POSIX string path for one-way binary or UTF-8 text I/O."""
+    """Open a POSIX path for one-way binary or UTF-8 text I/O."""
     mode = _open_string(mode, 'mode')
     if not isinstance(buffering, int):
         buffering = __clover_call_special__(
@@ -79,7 +79,11 @@ def open(file, mode='r', buffering=-1, encoding=None, errors=None, newline=None,
     newline = _open_string(newline, 'newline')
     closefd = bool(closefd)
     if not isinstance(file, str):
-        raise TypeError('open() requires a string path')
+        file = __clover_call_special__(
+            file, '__fspath__', TypeError, 'open() requires a string path or path-like object'
+        )
+        if not isinstance(file, str):
+            raise TypeError('__fspath__ must return a string for open()')
 
     access = _open_mode(mode)
     binary = 'b' in mode

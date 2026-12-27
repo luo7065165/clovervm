@@ -3,6 +3,7 @@
 import errno
 import io
 import os
+import _textio
 from pathlib import Path, PurePosixPath
 
 
@@ -58,9 +59,15 @@ class InjectedFailure(Exception):
 
 
 class TestRaw:
-    def __init__(self, path, mode):
-        self.file = TestRaw.file_io(path, mode)
+    def __init__(self, path, mode, closefd):
+        self.file = TestRaw.file_io(path, mode, closefd)
         TestRaw.streams.append(self.file)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exception):
+        self.close()
 
     @property
     def closed(self):
@@ -198,10 +205,10 @@ def check_binary_paths(binary, payload):
 
 def check_binary_cleanup(binary, payload):
     # Exercise ownership with real descriptors and injected raw failures.
-    original_file_io = io.FileIO
+    original_file_io = _textio.FileIO
     TestRaw.file_io = original_file_io
     TestRaw.streams = []
-    io.FileIO = TestRaw
+    _textio.FileIO = TestRaw
     try:
         TestRaw.failure = ""
         assert binary.write_bytes(b"short writes") == 12
@@ -221,7 +228,7 @@ def check_binary_cleanup(binary, payload):
             assert str(error) == case[0]
             assert len(TestRaw.streams) == count + 1 and TestRaw.streams[-1].closed
     finally:
-        io.FileIO = original_file_io
+        _textio.FileIO = original_file_io
 
 
 binary = root / "binary.dat"
@@ -295,25 +302,18 @@ def check_text_paths(path):
 
 
 def check_text_cleanup(path):
-    original_file_io = io.FileIO
-    original_writer = io.BufferedWriter
-    original_wrapper = io.TextIOWrapper
-    original_flush = original_writer.flush
-    original_close = original_wrapper.close
-    raw_streams = []
-    writers = []
+    original_open = io.open
+    original_flush = io.BufferedWriter.flush
+    original_close = io.TextIOWrapper.close
+    streams = []
 
-    def record_raw(name, mode):
-        raw = original_file_io(name, mode)
-        raw_streams.append(raw)
-        return raw
+    def record_open(file, *args, **options):
+        stream = original_open(file, *args, **options)
+        streams.append(stream)
+        return stream
 
-    def fail_writer(raw):
-        raise InjectedFailure("buffer construction")
-
-    def record_writer(writer, encoding, errors, newline):
-        writers.append(writer)
-        return original_wrapper(writer, encoding, errors, newline)
+    def assert_closed(stream):
+        assert stream.closed and stream.buffer.closed and stream.buffer.raw.closed
 
     def fail_flush(writer):
         raise InjectedFailure("flush")
@@ -322,33 +322,25 @@ def check_text_cleanup(path):
         original_close(text)
         raise InjectedFailure("close")
 
-    io.FileIO = record_raw
+    io.open = record_open
     try:
-        io.BufferedWriter = fail_writer
-        error = expect_error(InjectedFailure, path.write_text, "text")
-        assert str(error) == "buffer construction" and raw_streams[-1].closed
-        io.BufferedWriter = original_writer
-        io.TextIOWrapper = record_writer
-
-        expect_error(ValueError, path.write_text, "text", newline="invalid")
-        assert writers[-1].closed and raw_streams[-1].closed
         expect_error(UnicodeEncodeError, path.write_text, "\ud800")
-        assert writers[-1].closed and raw_streams[-1].closed
+        assert_closed(streams[-1])
 
-        original_writer.flush = fail_flush
+        io.BufferedWriter.flush = fail_flush
         error = expect_error(InjectedFailure, path.write_text, "queued")
-        assert str(error) == "flush" and writers[-1].closed and raw_streams[-1].closed
-        original_writer.flush = original_flush
+        assert str(error) == "flush"
+        assert_closed(streams[-1])
+        io.BufferedWriter.flush = original_flush
 
-        original_wrapper.close = fail_close
+        io.TextIOWrapper.close = fail_close
         error = expect_error(InjectedFailure, path.write_text, "queued")
-        assert str(error) == "close" and writers[-1].closed and raw_streams[-1].closed
+        assert str(error) == "close"
+        assert_closed(streams[-1])
     finally:
-        io.FileIO = original_file_io
-        io.BufferedWriter = original_writer
-        io.TextIOWrapper = original_wrapper
-        original_writer.flush = original_flush
-        original_wrapper.close = original_close
+        io.open = original_open
+        io.BufferedWriter.flush = original_flush
+        io.TextIOWrapper.close = original_close
     assert path.read_bytes() == b"queued"
 
 

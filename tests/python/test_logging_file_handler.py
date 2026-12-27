@@ -175,6 +175,13 @@ def test_errors(path, missing):
         assert False, "invalid encoding type should fail before truncation"
 
     try:
+        logging.FileHandler(path, "w", encoding="\ud800")
+    except UnicodeEncodeError:
+        assert read_bytes(path) == b"original"
+    else:
+        assert False, "a malformed encoding should fail before truncation"
+
+    try:
         logging.FileHandler(path, "x")
     except FileExistsError:
         pass

@@ -27,15 +27,14 @@ def _signature(path):
 
 
 def _compare_contents(f1, f2):
-    with io.FileIO(f1, "rb") as raw1, io.BufferedReader(raw1) as reader1:
-        with io.FileIO(f2, "rb") as raw2, io.BufferedReader(raw2) as reader2:
-            while True:
-                chunk1 = reader1.read(_BUFSIZE)
-                chunk2 = reader2.read(_BUFSIZE)
-                if chunk1 != chunk2:
-                    return False
-                if not chunk1:
-                    return True
+    with io.open(f1, "rb") as reader1, io.open(f2, "rb") as reader2:
+        while True:
+            chunk1 = reader1.read(_BUFSIZE)
+            chunk2 = reader2.read(_BUFSIZE)
+            if chunk1 != chunk2:
+                return False
+            if not chunk1:
+                return True
 
 
 def cmp(f1, f2, shallow=True):

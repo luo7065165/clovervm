@@ -9,6 +9,7 @@ with open(os.devnull, "rb", buffering=0) as bootstrap_stream:
     assert bootstrap_stream.read(1) == b""
 
 import io
+from pathlib import Path
 
 assert io.open is builtins.open
 
@@ -44,6 +45,48 @@ class StoredMode(str):
 class BufferSize:
     def __index__(self):
         return 2
+
+
+class ObservedPath(Path):
+    def __fspath__(self):
+        self.resolutions += 1
+        return Path.__fspath__(self)
+
+
+def check_path_resolution(path):
+    seed(path)
+    observed = ObservedPath(path)
+    observed.resolutions = 0
+    for case in (
+        (TypeError, {"encoding": 123}),
+        (TypeError, {"buffering": "bad"}),
+        (ValueError, {"errors": "\0"}),
+        (UnicodeEncodeError, {"newline": "\ud800"}),
+    ):
+        expect_error(case[0], observed, "w", **case[1])
+        try:
+            with observed.open("w", **case[1]):
+                pass
+        except case[0]:
+            pass
+        else:
+            assert False, "Path.open should reject malformed options"
+    assert observed.resolutions == 0 and contents(path) == b"seed"
+
+    expect_error(ValueError, observed, "wb", encoding="utf-8")
+    assert observed.resolutions == 1 and contents(path) == b"seed"
+    expect_error(LookupError, observed, "w", encoding="unknown-probe-codec")
+    assert observed.resolutions == 2 and contents(path) == b""
+
+    with observed.open("w", encoding="utf-8") as stream:
+        assert stream.name == path and stream.write("ok") == 2
+    assert observed.resolutions == 3 and contents(path) == b"ok"
+
+    class BadPath:
+        def __fspath__(self):
+            return 1
+
+    expect_error(TypeError, BadPath(), "w")
 
 
 def check_streams(path):
@@ -153,6 +196,7 @@ path = os.path.join(directory, "open-fixture")
 try:
     check_streams(path)
     check_errors(path)
+    check_path_resolution(path)
     if sys.implementation.name == "clovervm":
         check_clover_limits(path)
 finally:

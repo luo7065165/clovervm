@@ -3,6 +3,7 @@
 # The derived portions are licensed under the PSF License Agreement.
 
 import os
+import sys
 
 from configparser import (
     DEFAULTSECT, DuplicateOptionError, DuplicateSectionError, Error, InvalidWriteError,
@@ -334,6 +335,25 @@ def check_filename_reads(directory, first, last, malformed, undecodable):
         pass
     else:
         assert False
+
+    class ObservedPath(PurePosixPath):
+        def __fspath__(self):
+            self.resolutions += 1
+            return PurePosixPath.__fspath__(self)
+
+    observed = ObservedPath(first)
+    observed.resolutions = 0
+    assert parser.read(observed) == [first]
+    expected_resolutions = 1 if sys.implementation.name == "clovervm" else 2
+    assert observed.resolutions == expected_resolutions
+    for filename in (observed, missing):
+        try:
+            parser.read(filename, encoding="\ud800")
+        except UnicodeEncodeError:
+            pass
+        else:
+            assert False, "a malformed encoding should fail before opening"
+    assert observed.resolutions == expected_resolutions
 
     class FailingFilenames:
         def __init__(self, parser, filename):

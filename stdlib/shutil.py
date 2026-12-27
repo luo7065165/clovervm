@@ -73,12 +73,10 @@ def copyfile(src, dst, *, follow_symlinks=True):
     if not follow_symlinks and os.path.islink(src):
         raise NotImplementedError("shutil cannot recreate symbolic links")
 
-    with io.FileIO(src, "rb") as fsrc:
+    with io.open(src, "rb", buffering=0) as fsrc:
         try:
-            # Own the raw destination even if BufferedWriter construction fails.
-            with io.FileIO(dst, "wb") as raw:
-                with io.BufferedWriter(raw) as fdst:
-                    copyfileobj(fsrc, fdst)
+            with io.open(dst, "wb") as fdst:
+                copyfileobj(fsrc, fdst)
         except IsADirectoryError:
             if not os.path.exists(dst):
                 raise FileNotFoundError("".join(("Directory does not exist: ", str(dst))))
