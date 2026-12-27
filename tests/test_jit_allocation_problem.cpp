@@ -40,6 +40,25 @@ namespace cl::jit::regalloc
         }
     }  // namespace
 
+    TEST(JitAllocationProblem, IndexBudgetCountsOverlappingRangesSeparately)
+    {
+        LiveRangeScan scan;
+        EXPECT_TRUE(scan.fits_index_limits());
+        constexpr Position end = (Position{1} << 31) - 4;
+        for(InstructionId id: {a, b})
+            scan.live_ranges.push_back(
+                {GPR64Raw,
+                 {def(id, 1),
+                  {end, Use, Anchor::operand(c, id.value()),
+                   LocationRequirement::any_location()}}});
+        EXPECT_TRUE(scan.fits_index_limits());
+        ++scan.live_ranges.back().occurrences.back().position;
+        EXPECT_FALSE(scan.fits_index_limits());
+        scan.live_ranges.front().occurrences.back().position =
+            std::numeric_limits<Position>::max() - 2;
+        EXPECT_FALSE(scan.fits_index_limits());
+    }
+
     TEST(JitAllocationProblem, SharedSuccessorAndRepeatedValue)
     {
         LiveRangeScan scan{{{GPR64Raw,

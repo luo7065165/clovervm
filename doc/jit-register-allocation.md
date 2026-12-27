@@ -1634,6 +1634,31 @@ The bound uses the index partition, incoming points and the derived
 endpoint order within each bundle. [Transfer reconstruction](#finding-the-source-slice)
 uses source uniqueness separately.
 
+### Bounding 32-bit indices
+
+The scanner can bound storage more tightly than the termination proof
+requires. Let `O` count all occurrences and `C` sum the lengths of the
+scanned live ranges. Overlapping ranges contribute separately. Gaps
+between ranges contribute nothing.
+
+An empty slice with incoming point `P` has a supplying definition before
+`P` and a use at or after `P`. Its range therefore covers both `P − 1`
+and `P`. Successive empty slices in a bundle have incoming points at
+least two positions apart. The defining anchor distinguishes positions
+charged to different ranges. Thus at most `C / 2` slices are empty.
+[Lean proves](../proofs/jit/CloverJIT/Allocation/IndexBoundProofs.lean)
+that the total active slice count `S` satisfies `2S ≤ 2O + C`.
+
+With `B` initial bundles, each split appends two children and retires
+one parent. The slice vector therefore holds `B + 2(S − B) = 2S − B`
+entries. The [scanner](../src/jit/regalloc/live_range_scanner.cpp)
+checks [`2O + C ≤ 2^32`](../src/jit/regalloc/problem.cpp) before
+connecting edges. This also bounds the number of ranges, bundles and
+occurrences. Every connection has a distinct source occurrence, so there
+are at most `2O` incident entries, strictly fewer than `2^32` for a
+nonempty scan. The scanner checks live range IDs separately because it
+uses them while constructing the ranges.
+
 ### Global termination measure
 
 Use the lexicographic order on a pair of natural numbers.

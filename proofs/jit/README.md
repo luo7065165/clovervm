@@ -178,6 +178,10 @@ A missing slice, illegal cut or prohibited placement is a rejected attempt.
 An unknown bundle, invalid location spelling or wrong allocation type
 prevents decoding. The CLI fails without emitting any partial result.
 
+Both decoders enforce the [32-bit index bound](../../doc/jit-register-allocation.md#bounding-32-bit-indices)
+used by the C++ scanner. Twice the occurrence count plus the sum of live
+range lengths must be at most `2^32`. Absolute positions may be larger.
+
 Both decoders require 32 bytes of signed 32-bit displacement space per
 explicit action below zero, independent of fixed cell offsets.
 This conservative bound covers one 16-byte spill and up to 15 bytes of

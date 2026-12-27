@@ -130,6 +130,8 @@ namespace cl::jit::regalloc
                 return Status::ok();
             }));
         require_all_overrides_consumed();
+        if(!result_.scan.fits_index_limits())
+            fatal("JIT register allocation exceeds 32-bit index capacity");
         connect_edges();
         return Result<ScanResult, RegisterAllocationError>::ok(
             std::move(result_));

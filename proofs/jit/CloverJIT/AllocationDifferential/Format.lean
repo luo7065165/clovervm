@@ -1,3 +1,4 @@
+import CloverJIT.Allocation.IndexBound
 import CloverJIT.Allocation.Frequency
 import CloverJIT.Allocation.Strategy
 import CloverJIT.AllocationDifferential.BundleOrder
@@ -149,7 +150,9 @@ def decodeProblem (j : Json) : Decode Problem := do
     let ranges ← (← (← j.getObjVal? "live_ranges").getArr?).toList.mapM (liveRange cfg)
     let connections ← (← (← j.getObjVal? "connections").getArr?).toList.mapM connection
     let scan : LiveRangeScan target := ⟨ranges, connections⟩
-    if wf : WellFormed (machine cfg) scan then return ⟨cfg, frequencies, scan, h, wf⟩
+    if wf : WellFormed (machine cfg) scan then
+      unless scan.indexBound ≤ 2^32 do throw "register allocation exceeds 32-bit index capacity"
+      return ⟨cfg, frequencies, scan, h, wf⟩
     else
       if let some i := ranges.findIdx? (fun r => !decide (WellFormedRange (machine cfg) r)) then
         throw s!"ill-formed live range {i}"
