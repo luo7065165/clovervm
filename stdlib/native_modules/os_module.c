@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
 static clover_handle raise_errno(clover_context *ctx, int error_number,
@@ -306,8 +307,24 @@ static clover_handle os_umask(clover_context *ctx, clover_handle mask_value)
     return clover_int_from_int64(ctx, (int64_t)umask((mode_t)mask));
 }
 
+static clover_handle seconds_from_timespec(clover_context *ctx,
+                                           struct timespec timestamp)
+{
+    return clover_float_from_double(ctx, (double)timestamp.tv_sec +
+                                             1e-9 * (double)timestamp.tv_nsec);
+}
+
 static clover_handle stat_to_tuple(clover_context *ctx, const struct stat *st)
 {
+#ifdef __APPLE__
+    struct timespec atime = st->st_atimespec;
+    struct timespec mtime = st->st_mtimespec;
+    struct timespec ctime = st->st_ctimespec;
+#else
+    struct timespec atime = st->st_atim;
+    struct timespec mtime = st->st_mtim;
+    struct timespec ctime = st->st_ctim;
+#endif
     clover_handle items[] = {
         clover_int_from_uint64(ctx, st->st_mode),
         clover_int_from_uint64(ctx, st->st_ino),
@@ -316,9 +333,9 @@ static clover_handle stat_to_tuple(clover_context *ctx, const struct stat *st)
         clover_int_from_uint64(ctx, st->st_uid),
         clover_int_from_uint64(ctx, st->st_gid),
         clover_int_from_int64(ctx, (int64_t)st->st_size),
-        clover_float_from_double(ctx, (double)st->st_atime),
-        clover_float_from_double(ctx, (double)st->st_mtime),
-        clover_float_from_double(ctx, (double)st->st_ctime),
+        seconds_from_timespec(ctx, atime),
+        seconds_from_timespec(ctx, mtime),
+        seconds_from_timespec(ctx, ctime),
     };
     return clover_tuple_from_array(ctx, items, 10);
 }
