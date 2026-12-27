@@ -62,11 +62,11 @@ def test_unsupported_configuration():
     for handler in logging.root.handlers[:]:
         logging.root.removeHandler(handler)
     try:
-        logging.basicConfig(filename="not-created.log")
+        logging.basicConfig(handlers=[])
     except ValueError as error:
-        assert "filename" in str(error)
+        assert "handlers" in str(error)
     else:
-        raise AssertionError("file logging is outside this slice")
+        raise AssertionError("handler lists are outside this slice")
     assert logging.root.handlers == []
     try:
         logging.Formatter("%(message)s", style="{")

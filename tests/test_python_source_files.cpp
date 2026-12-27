@@ -112,6 +112,17 @@ TEST(HeavyPythonSourceFiles, LoggingCallbacksSurviveEverySafepointReclamation)
     EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
 }
 
+TEST(HeavyPythonSourceFiles,
+     LoggingFileHandlerSurvivesEverySafepointReclamation)
+{
+    std::wstring source =
+        read_source_file("tests/python/test_logging_file_handler.py");
+    cl::test::VmTestContext context;
+    context.vm().start_forcing_safepoints(
+        cl::SafepointAction::ExplicitFullCollection);
+    EXPECT_FALSE(context.run_file(source.c_str()).is_exception_marker());
+}
+
 TEST(HeavyPythonSourceFiles, SequenceContainsSurvivesEverySafepointReclamation)
 {
     std::wstring source = read_source_file("tests/python/sequence_contains.py");
