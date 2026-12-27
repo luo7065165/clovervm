@@ -104,6 +104,10 @@ Include the consequential decisions in your implementation handoff.
 | --- | --- | --- |
 | … | … | … |
 
+Before the final handoff, update any row whose choice or rationale changed
+during review. When a probe, regression test, or review finding tipped the
+decision, name it in the last column.
+
 Use “None considered” if you did not weigh an alternative. If there were
 no consequential choices, say so in one sentence. Omit routine choices.
 Call out any choice that repeats policy or machinery already owned
