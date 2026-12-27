@@ -7,7 +7,8 @@
 enum operation
 {
     COMPRESS,
-    DECOMPRESS
+    DECOMPRESS,
+    INFLATE_RAW_AT
 };
 
 struct codec
@@ -18,6 +19,8 @@ struct codec
     uint8_t *output;
     size_t capacity;
     size_t used;
+    size_t offset;
+    size_t input_end;
     int status;
 };
 
@@ -28,9 +31,17 @@ static uInt window_size(size_t remaining)
 
 // Only native storage is allocated during the synchronous input borrow.
 // The stream and all pointers into the input expire before we return.
-static void run_codec(const uint8_t *input, size_t remaining, void *state)
+static void run_codec(const uint8_t *input, size_t input_size, void *state)
 {
     struct codec *codec = state;
+    if(codec->offset > input_size)
+    {
+        codec->status = Z_STREAM_ERROR;
+        return;
+    }
+    if(codec->offset)
+        input += codec->offset;
+    size_t remaining = input_size - codec->offset;
     z_stream stream = {0};
     if(codec->operation == COMPRESS)
         codec->status = deflateInit2(&stream, codec->level, Z_DEFLATED,
@@ -80,6 +91,8 @@ static void run_codec(const uint8_t *input, size_t remaining, void *state)
         // Z_STREAM_END completes the first member. Exhausted or truncated
         // input with no progress produces Z_BUF_ERROR on inflate.
     }
+    if(codec->operation == INFLATE_RAW_AT && codec->status == Z_STREAM_END)
+        codec->input_end = input_size - remaining - stream.avail_in;
     int end_status = codec->operation == COMPRESS ? deflateEnd(&stream)
                                                   : inflateEnd(&stream);
     if(codec->status == Z_STREAM_END)
@@ -99,7 +112,24 @@ static clover_handle process(clover_context *ctx, clover_handle data,
             ? clover_bytes_from_data(ctx, codec->output, codec->used)
             : clover_int_from_int64(ctx, codec->status);
     free(codec->output);
+    if(codec->operation == INFLATE_RAW_AT && codec->status == Z_OK)
+    {
+        clover_handle end = clover_int_from_uint64(ctx, codec->input_end);
+        return clover_tuple_from_pair(ctx, result, end);
+    }
     return result;
+}
+
+static clover_handle deflate_data(clover_context *ctx, clover_handle data,
+                                  int64_t level, int wbits)
+{
+    if(level < -1 || level > 9)
+        return clover_int_from_int64(ctx, Z_STREAM_ERROR);
+    struct codec codec = {.operation = COMPRESS,
+                          .level = (int)level,
+                          .wbits = wbits,
+                          .capacity = 16384};
+    return process(ctx, data, &codec);
 }
 
 static clover_handle compress_data(clover_context *ctx, clover_handle data,
@@ -110,14 +140,18 @@ static clover_handle compress_data(clover_context *ctx, clover_handle data,
            CLOVER_STATUS_OK ||
        clover_int_as_int64(ctx, wbits, &window) != CLOVER_STATUS_OK)
         return clover_propagate_error(ctx);
-    if(compression_level < -1 || compression_level > 9 ||
-       !((window >= 8 && window <= 15) || (window >= -15 && window <= -9)))
+    if(!((window >= 8 && window <= 15) || (window >= -15 && window <= -9)))
         return clover_int_from_int64(ctx, Z_STREAM_ERROR);
-    struct codec codec = {.operation = COMPRESS,
-                          .level = (int)compression_level,
-                          .wbits = (int)window,
-                          .capacity = 16384};
-    return process(ctx, data, &codec);
+    return deflate_data(ctx, data, compression_level, (int)window);
+}
+
+static clover_handle compress_gzip(clover_context *ctx, clover_handle data,
+                                   clover_handle level)
+{
+    int64_t compression_level;
+    if(clover_int_as_int64(ctx, level, &compression_level) != CLOVER_STATUS_OK)
+        return clover_propagate_error(ctx);
+    return deflate_data(ctx, data, compression_level, MAX_WBITS + 16);
 }
 
 static clover_handle decompress_data(clover_context *ctx, clover_handle data,
@@ -140,14 +174,36 @@ static clover_handle decompress_data(clover_context *ctx, clover_handle data,
     return process(ctx, data, &codec);
 }
 
+static clover_handle inflate_raw_at(clover_context *ctx, clover_handle data,
+                                    clover_handle start)
+{
+    uint64_t offset;
+    if(clover_int_as_uint64(ctx, start, &offset) != CLOVER_STATUS_OK)
+        return clover_propagate_error(ctx);
+    if(offset > SIZE_MAX)
+        return clover_int_from_int64(ctx, Z_STREAM_ERROR);
+    struct codec codec = {.operation = INFLATE_RAW_AT,
+                          .wbits = -MAX_WBITS,
+                          .capacity = 16384,
+                          .offset = (size_t)offset};
+    return process(ctx, data, &codec);
+}
+
 CL_NATIVE_MODULE_EXPORT clover_status clover_module_init__zlib(
     clover_context *ctx, clover_native_module_builder *builder)
 {
     (void)ctx;
     if(clover_module_add_function_3(builder, "compress", compress_data,
                                     "Compress stored binary data.") !=
-       CLOVER_STATUS_OK)
+           CLOVER_STATUS_OK ||
+       clover_module_add_function_3(builder, "decompress", decompress_data,
+                                    "Decode one complete stream.") !=
+           CLOVER_STATUS_OK ||
+       clover_module_add_function_2(builder, "_compress_gzip", compress_gzip,
+                                    "Compress one gzip member.") !=
+           CLOVER_STATUS_OK)
         return CLOVER_STATUS_ERROR;
-    return clover_module_add_function_3(builder, "decompress", decompress_data,
-                                        "Decode one complete stream.");
+    return clover_module_add_function_2(
+        builder, "_inflate_raw_at", inflate_raw_at,
+        "Decode a raw stream at an offset and return its absolute end offset.");
 }
